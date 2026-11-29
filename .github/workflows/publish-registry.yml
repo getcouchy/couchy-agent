@@ -1,0 +1,46 @@
+# Publishes one tag's tree to the Comfy Registry (registry.comfy.org) as
+# couchy-agent under the couchy publisher (COU-503), so ComfyUI-Manager can
+# install that exact release. release.yml calls it after it tags a release, and
+# with Run workflow's tag for a release from before the registry.
+#
+# The registry's version is pyproject.toml's, so the job fails unless it is
+# the tag without its v. Trees from before COU-503 name the getcouchy
+# publisher, which the registry has none of; the job publishes them as couchy.
+# REGISTRY_ACCESS_TOKEN is the couchy publisher's key (an action secret).
+name: Publish to the Comfy Registry
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag to publish, v<version>
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - name: Check the version is the tag's, and publish as couchy
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [ "v${version}" != "$TAG" ]; then
+            echo "::error::pyproject.toml says ${version}, but the tag is ${TAG}"
+            exit 1
+          fi
+          sed -i 's/^PublisherId = .*/PublisherId = "couchy"/' pyproject.toml
+          grep -q '^PublisherId = "couchy"$' pyproject.toml
+      - uses: Comfy-Org/publish-node-action@1.0.1
+        with:
+          personal_access_token: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
+          skip_checkout: "true"
+      - run: echo "Published ${{ inputs.tag }} to the Comfy Registry as couchy-agent." >> "$GITHUB_STEP_SUMMARY"

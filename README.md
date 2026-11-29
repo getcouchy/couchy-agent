@@ -24,6 +24,9 @@ Clone it into ComfyUI's `custom_nodes/` and restart ComfyUI:
 git clone https://github.com/getcouchy/couchy-agent custom_nodes/couchy-agent
 ```
 
+Or install couchy-agent from ComfyUI-Manager: each release is in the
+[Comfy Registry](https://registry.comfy.org/nodes/couchy-agent) at its version.
+
 It needs Python 3.10+, macOS or Linux, and nothing beyond what ComfyUI installs. It was
 checked against ComfyUI 0.44.0.
 
@@ -534,6 +537,11 @@ python main.py --port 8189 \
    that doesn't bump the version releases nothing. If a run fails, fix it and re-run it from
    the Actions tab (or Run workflow on main); pushing a `v<version>` tag by hand still
    publishes the image too (`.github/workflows/cloud-image.yml`).
+   Last it publishes the tag to the Comfy Registry as `couchy-agent` under the `couchy`
+   publisher (`.github/workflows/publish-registry.yml`), with the `REGISTRY_ACCESS_TOKEN`
+   action secret, the publisher's key. The registry's version is `pyproject.toml`'s, and the
+   job fails unless it is the tag's. To publish one tag alone (a release from before the
+   registry, or a failed publish), Run workflow with that tag.
 3. Bump the API's `agent.Expected` in getcouchy/couchy in the pull request that needs the
    new release, so Couchy's Settings › Servers asks to update servers on an older one.
 
