@@ -10,5 +10,5 @@ dependencies = []
 Repository = "https://github.com/getcouchy/couchy-agent"
 
 [tool.comfy]
-PublisherId = "getcouchy"
+PublisherId = "couchy"
 DisplayName = "couchy-agent"

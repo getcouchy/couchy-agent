@@ -7,12 +7,23 @@
 # The tag is made last, so a tag always has an image behind it. It's made with
 # GITHUB_TOKEN, which doesn't trigger other workflows, so cloud-image.yml's tag
 # job doesn't build the same image twice.
+#
+# Then the tag's tree is published to the Comfy Registry as couchy-agent under
+# the couchy publisher (COU-503), so ComfyUI-Manager can install that exact
+# release; a failed publish fails the run. Run workflow with a tag publishes
+# that tag alone, and nothing else: it is how a release from before the
+# registry (v0.7.0, v0.8.0) gets there, and how a failed publish is re-run.
 name: Release
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Publish this tag (v0.8.0) to the Comfy Registry, and nothing else; empty runs the release"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -23,6 +34,7 @@ concurrency:
 
 jobs:
   version:
+    if: github.event_name == 'push' || inputs.tag == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -84,3 +96,17 @@ jobs:
             --title "$TAG" --generate-notes \
             --notes "Cloud image: \`ghcr.io/getcouchy/couchy-comfyui:${VERSION}\`"
           echo "Tagged ${TAG} at ${GITHUB_SHA} and published the image." >> "$GITHUB_STEP_SUMMARY"
+
+  registry:
+    needs: [version, tag]
+    uses: ./.github/workflows/publish-registry.yml
+    with:
+      tag: v${{ needs.version.outputs.version }}
+    secrets: inherit
+
+  registry-tag:
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+    uses: ./.github/workflows/publish-registry.yml
+    with:
+      tag: ${{ inputs.tag }}
+    secrets: inherit
