@@ -45,4 +45,5 @@ couchy's desk.
 - There is no changelog check and no simulator flow. Run
   `python3 -m unittest discover -s tests -t .` (README, "Test") before you push.
 - `reviewed` is not a required check here, so auto-merge goes on with an `ok`
-  verdict (the protocol's "Merging"), not when a PR opens.
+  verdict (the protocol's "Merging"), not when a PR opens. The swarm's sweep
+  turns it on and off; leave it alone.
