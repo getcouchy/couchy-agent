@@ -209,6 +209,7 @@ class PullsTest(AioHTTPTestCase):
         for method, route, json_body in writes:
             r = await getattr(self.client, method)(route, json=json_body, headers=auth(read))
             self.assertEqual(r.status, 403, route)
+            self.assertIn("models grant is read", (await r.json())["error"], route)
         self.assertFalse(self.t.exists("models/checkpoints/b.safetensors"))
         for method, route, json_body in reads:
             r = await getattr(self.client, method)(route, json=json_body, headers=auth(read))
@@ -218,6 +219,28 @@ class PullsTest(AioHTTPTestCase):
         # The blob takes a ticket, never a key.
         r = await self.client.get(f"/couchy/models/blob/{sha(data)}", headers=auth(write))
         self.assertEqual(r.status, 403)
+
+    async def test_a_load_key_pulls_and_mints_tickets_but_never_deletes(self):
+        # Pre-prod's key: it may add models to a shared host, never remove one.
+        data = b"weights!"
+        self.t.write("models/checkpoints/a.safetensors", data)
+        self.hasher.scan(force=True)
+        while self.hasher.step():
+            pass
+        load = await self.key("load")
+        new = b"new weights"
+        out = await self.pull(load, self.body(new, self.offer("n", new), path="n.safetensors"))
+        self.assertEqual(out["state"], "done", out)
+        self.assertEqual(self.read("models/checkpoints/n.safetensors"), new)
+        r = await self.client.post("/couchy/models/pulls/pull_x/cancel", json={}, headers=auth(load))
+        self.assertEqual(r.status, 404)  # past the grant: no such pull
+        r = await self.client.post("/couchy/models/tickets", json={"sha256": sha(data)}, headers=auth(load))
+        self.assertEqual(r.status, 200)
+        r = await self.client.post("/couchy/models/delete", json={"sha256": sha(data), "folder": "checkpoints",
+                                                                  "path": "a.safetensors"}, headers=auth(load))
+        self.assertEqual(r.status, 403)
+        self.assertEqual((await r.json())["error"], "this key's models grant is load; this needs write")
+        self.assertTrue(self.t.exists("models/checkpoints/a.safetensors"))
 
     # Pulls -------------------------------------------------------------------
 
