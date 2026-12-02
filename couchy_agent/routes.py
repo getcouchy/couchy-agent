@@ -168,16 +168,20 @@ class Agent:
         # Any paired key, ro and models: none included. Cheap on purpose (no
         # folder walks): the API reads it on every runtime check. Keyed even
         # outside lockdown, so an open network doesn't learn the version.
-        self._need(request)
+        # models is the calling key's models grant (none, read or write), so
+        # Couchy can say a key can't fetch models before it tries one.
+        g = self._need(request)
         return web.json_response({"version": __version__, "nodes": self.node_version,
-                                  "lockdown": self.lockdown, "scope_hook": self.scope_hook})
+                                  "lockdown": self.lockdown, "scope_hook": self.scope_hook,
+                                  "models": g["models"]})
 
     async def usage(self, request):
         g = self._need(request)
         dirs = self.folders.all()
         out = await asyncio.to_thread(files.usage, dirs, g["namespace"])
         out = {"namespace": g["namespace"], "folders": out, "permissions": perms.permissions(dirs),
-               "scope_hook": self.scope_hook, "nodes": self.node_version, "lockdown": self.lockdown}
+               "scope_hook": self.scope_hook, "nodes": self.node_version, "lockdown": self.lockdown,
+               "models": g["models"]}
         return web.json_response(out)
 
     async def list_files(self, request):
