@@ -72,12 +72,13 @@ class ModelsRoutesTest(AioHTTPTestCase):
         r = await self.mint(w["key"], mode="ro", models="none")
         none = (await r.json())["key"]
         read = (await (await self.mint(w["key"], mode="ro", models="read")).json())["key"]
+        load = (await (await self.mint(w["key"], mode="ro", models="load")).json())["key"]
         for route in ROUTES:
             r = await self.client.get(route)
             self.assertEqual(r.status, 401, route)
             r = await self.client.get(route, headers=auth(none))
             self.assertEqual(r.status, 403, route)
-            for key in (read, w["key"]):
+            for key in (read, load, w["key"]):
                 r = await self.client.get(route, headers=auth(key))
                 self.assertEqual(r.status, 200, route)
         # none still reaches the namespaced routes its mode allows.
@@ -107,6 +108,19 @@ class ModelsRoutesTest(AioHTTPTestCase):
         self.assertEqual((await r.json())["models"], "none")
         keys = (await (await self.client.get("/couchy/keys", headers=auth(w["key"]))).json())["keys"]
         self.assertEqual([k["models"] for k in keys], ["write", "write", "read", "none", "none"])
+
+    async def test_a_load_key_mints_up_to_load(self):
+        load = await self.pair("load")
+        r = await self.mint(load["key"], mode="ro", models="write")
+        self.assertEqual(r.status, 403)
+        self.assertIn("models grant is load", (await r.json())["error"])
+        r = await self.mint(load["key"], mode="ro", models="load")
+        self.assertEqual((r.status, (await r.json())["models"]), (200, "load"))
+        r = await self.mint(load["key"], mode="ro")
+        self.assertEqual((await r.json())["models"], "read")  # load is never the default
+        w = await self.pair("write")
+        r = await self.mint(w["key"], mode="rw", models="load")
+        self.assertEqual((r.status, (await r.json())["models"]), (200, "load"))
 
     # The routes ------------------------------------------------------------
 
