@@ -1,8 +1,8 @@
 """The /couchy/models routes: the inventory, a .safetensors header, the
-space on each volume and what ran together (read), and pulls, deletes and
-tickets (write). The blob route takes a ticket instead of a key. A key
-whose models grant is none gets 403 everywhere, and read gets 403 on the
-write routes.
+space on each volume and what ran together (read), pulls and tickets
+(load), and deletes (write). The blob route takes a ticket instead of a
+key. A key whose models grant is none gets 403 everywhere, read gets 403
+on pulls, tickets and deletes, and load gets 403 on deletes.
 
 Agent.add_routes adds these when it has a ModelsRoutes, so routes.py only
 grows by the call.
@@ -18,6 +18,7 @@ from aiohttp import web
 from . import history as history_mod
 from . import models, pulls as pulls_mod
 from .obs import sha12
+from .store import models_rank
 from .tickets import DEFAULT_TTL
 
 log = logging.getLogger("couchy_agent.models")
@@ -51,12 +52,15 @@ class ModelsRoutes:
                 router.add_post(prefix + "/couchy/models/tickets", self.mint_ticket)
                 router.add_get(prefix + "/couchy/models/blob/{sha256}", self.blob)
 
-    def _need(self, request, write=False):
+    def _need(self, request, need="read"):
+        """The key's grant when it is need or higher, else 403. The words
+        name both ("this key's models grant is read; this needs load"):
+        the API tells a read key from a load key by them."""
         g = self._need_key(request)
         grant = g.get("models", "read")
-        if grant == "none" or (write and grant != "write"):
+        if grant == "none" or models_rank(grant) < models_rank(need):
             log.warning("models request refused", extra={"key": g["id"], "route": request.path, "grant": grant})
-            text = "this key has no models grant" if grant == "none" else "this key's models grant is read; this needs write"
+            text = "this key has no models grant" if grant == "none" else f"this key's models grant is {grant}; this needs {need}"
             raise web.HTTPForbidden(text=json.dumps({"error": text}), content_type="application/json")
         return g
 
@@ -148,7 +152,7 @@ class ModelsRoutes:
     # Pulls -------------------------------------------------------------------
 
     async def pull(self, request):
-        self._need(request, write=True)
+        self._need(request, "load")
         body = await self._body(request)
         locs = await asyncio.to_thread(self.locations.all)
         try:
@@ -165,7 +169,7 @@ class ModelsRoutes:
         return web.json_response(p.view())
 
     async def cancel(self, request):
-        self._need(request, write=True)
+        self._need(request, "load")
         p = await self.pulls.cancel(request.match_info["id"])
         if p is None:
             return web.json_response({"error": "no such pull"}, status=404)
@@ -174,7 +178,7 @@ class ModelsRoutes:
     # Delete ------------------------------------------------------------------
 
     async def delete(self, request):
-        self._need(request, write=True)
+        self._need(request, "write")
         body = await self._body(request)
         sha = body.get("sha256")
         if not pulls_mod.valid_sha(sha):
@@ -211,7 +215,7 @@ class ModelsRoutes:
     # Tickets and the blob ------------------------------------------------------
 
     async def mint_ticket(self, request):
-        g = self._need(request, write=True)
+        g = self._need(request, "load")
         body = await self._body(request)
         sha = body.get("sha256")
         if not pulls_mod.valid_sha(sha):

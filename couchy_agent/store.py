@@ -8,7 +8,8 @@ couchy-agent/ (0700, files 0600). Plain Python, no ComfyUI imports.
   once, within 30 minutes of the agent's first start with it, with
   models: write.
 - keys.json: namespaces and the hashes of their keys, each bound to its
-  namespace, a mode (rw or ro) and a models grant (none, read or write).
+  namespace, a mode (rw or ro) and a models grant (none, read, load or
+  write).
   A key itself is never stored. Keys from before the models grant read as
   models: read.
 
@@ -41,7 +42,9 @@ MODES = ("rw", "ro")
 
 # The models grant, separate from the mode: what a key may do under
 # /couchy/models. Shared by every tenant, since models/ isn't namespaced.
-MODELS_GRANTS = ("none", "read", "write")
+# In rank order: read lists them, load also pulls (a pull never replaces a
+# file, so it only adds), and write also deletes.
+MODELS_GRANTS = ("none", "read", "load", "write")
 DEFAULT_MODELS = "read"
 
 
@@ -135,9 +138,9 @@ class Store:
         """A fresh code, replacing any outstanding one. Written to
         pairing-code for the operator; only its hash is kept for checking.
         models is the grant the key it pairs gets: only the host's own
-        `pair --models write` asks for write."""
+        `pair --models load` or `--models write` asks for more than read."""
         if models not in MODELS_GRANTS:
-            raise ValueError("models must be none, read or write")
+            raise ValueError("models must be none, read, load or write")
         with self._locked():
             return self._mint_code(models)
 
@@ -260,7 +263,7 @@ class Store:
         if mode not in MODES:
             raise ValueError("mode must be rw or ro")
         if models not in MODELS_GRANTS:
-            raise ValueError("models must be none, read or write")
+            raise ValueError("models must be none, read, load or write")
         with self._locked():
             data = self._load_keys()
             if namespace not in data["namespaces"]:

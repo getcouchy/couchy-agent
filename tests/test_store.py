@@ -114,6 +114,13 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.s.mint_code(models="admin")
 
+    def test_pair_models_load_grants_load(self):
+        out = self.s.redeem(self.s.mint_code(models="load"), "pre-prod")
+        self.assertEqual((out["models"], self.s.authenticate(out["key"])["models"]), ("load", "load"))
+        ro = self.s.mint_key(out["namespace"], "ro", models="load")
+        self.assertEqual(self.s.authenticate(ro["key"])["models"], "load")
+        self.assertEqual([k["models"] for k in self.s.list_keys(out["namespace"])], ["load", "load"])
+
     def test_existing_keys_migrate_to_read(self):
         out = self.s.redeem(self.s.mint_code(), "prod")
         path = os.path.join(self.s.dir, "keys.json")

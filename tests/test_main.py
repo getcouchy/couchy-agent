@@ -41,6 +41,15 @@ class MainTest(unittest.TestCase):
         self.assertIn("models:write", out)
         self.assertIn("models:read", out)
 
+    def test_pair_with_models_load_pairs_a_key_that_loads(self):
+        # Pre-prod pairs this way: it may load models but never delete one.
+        code, out, err = self.run_main("pair", "--models", "load")
+        self.assertEqual(code, 0)
+        self.assertIn("models: load", err)
+        self.assertEqual(self.store.redeem(out.strip(), "pre-prod")["models"], "load")
+        _, out, _ = self.run_main("keys")
+        self.assertIn("models:load", out)
+
     def test_config_shares(self):
         hot = os.path.join(self.t.base, "hot")
         os.makedirs(hot)

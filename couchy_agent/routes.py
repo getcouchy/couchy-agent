@@ -242,7 +242,7 @@ class Agent:
         mine = g.get("models", DEFAULT_MODELS)
         models = body.get("models", min(DEFAULT_MODELS, mine, key=models_rank))
         if models not in MODELS_GRANTS:
-            raise web.HTTPBadRequest(text="models must be none, read or write")
+            raise web.HTTPBadRequest(text="models must be none, read, load or write")
         if models_rank(models) > models_rank(mine):
             log.warning("couchy-agent: refused minting a models %s key with key %s (models %s)", models, g["id"], mine)
             raise web.HTTPForbidden(text=json.dumps({"error": f"this key's models grant is {mine}; a key it mints can't have more"}),
