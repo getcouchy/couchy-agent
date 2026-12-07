@@ -13,6 +13,11 @@ metadata are ComfyUI's own:
     CouchyPreviewImage  PreviewImage    images             to temp/couchy/<ns>/<owner>/<runId>/
     CouchySaveLatent    SaveLatent      samples            to output/couchy/<ns>/<owner>/<runId>/
     CouchyLoadLatent    LoadLatent      upload             LATENT
+    CouchyLPIPS         (none)          image_a, image_b   FLOAT
+
+Couchy LPIPS scores how different two pictures look (difference.py), for a
+sweep's difference from reference. It opens no file, so it needs no run
+scope.
 
 The latent nodes write and read latents.py's file, stock's plus nested
 members and the noise mask, rather than calling the stock node, which keeps
@@ -346,8 +351,28 @@ class CouchyLoadLatent(io.ComfyNode):
         return _load_validate(cls, upload)
 
 
+class CouchyLPIPS(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="CouchyLPIPS",
+            display_name="Couchy LPIPS",
+            category=CATEGORY,
+            description="Scores how different two pictures look (LPIPS, AlexNet): about 0 for the same "
+                        "picture, more as they look less alike. Pictures of different sizes are scored "
+                        "at the smaller size.",
+            inputs=[io.Image.Input("image_a"), io.Image.Input("image_b")],
+            outputs=[io.Float.Output("distance")],
+        )
+
+    @classmethod
+    def execute(cls, image_a, image_b) -> io.NodeOutput:
+        from . import difference
+        return io.NodeOutput(difference.score(image_a, image_b))
+
+
 NODES = [CouchyLoadImage, CouchyLoadMask, CouchyLoadVideo, CouchySaveImage, CouchyPreviewImage,
-         CouchySaveLatent, CouchyLoadLatent]
+         CouchySaveLatent, CouchyLoadLatent, CouchyLPIPS]
 
 
 class CouchyExtension(ComfyExtension):
