@@ -61,14 +61,16 @@ A server can pair with more than one tenant, each with its own namespace. The ag
 only each key's hash, bound to its namespace, a mode and a models grant, in
 `user/couchy-agent/keys.json`.
 
-A code grants `models: read`. To pair a Couchy that may also change this server's models
-(pull and delete, in a later release), print the code with the flag, on the host:
+A code grants `models: read`. To pair a Couchy that may also change this server's models,
+print the code with the flag, on the host: `--models write` to pull and delete them, or
+`--models load` to pull them but never delete one (pre-prod on a server it shares with prod):
 
 ```sh
 sudo -u comfy python -m couchy_agent pair --models write
+sudo -u comfy python -m couchy_agent pair --models load
 ```
 
-No route can raise a key's models grant; only a code printed this way gives `write`.
+No route can raise a key's models grant; only a code printed this way gives `load` or `write`.
 
 ## Keys
 
@@ -99,7 +101,10 @@ every tenant's runs.
 | --- | --- |
 | `none` | Nothing under `/couchy/models` (403) |
 | `read` | The inventory, headers and space. Every pairing gets it unless the code says otherwise |
-| `write` | Also pull, delete and serve copies to peers (in a later release). Only `pair --models write` gives it |
+| `load` | Also pull, cancel a pull and mint tickets for peers. A pull never replaces a file, so this key only adds models. Only `pair --models load` gives it |
+| `write` | Also delete. Only `pair --models write` and the pairing token give it |
+
+A 403 for a grant too low names both: `this key's models grant is read; this needs load`.
 
 A key minted with `POST /couchy/keys` gets a models grant no higher than its minter's
 (`read` by default, or the minter's own when that's lower), so prod can mint pre-prod an
@@ -123,7 +128,7 @@ All routes are also served under `/api/`, like ComfyUI's own. `folder` is `input
 | `POST /couchy/files/adopt {from: {folder, subfolder, filename}, owner, runId}` | Moves a file from `output` or `temp`, outside `couchy/`, into `output/couchy/<ns>/<owner>/<runId>/`. Answers `{state: "adopted", to: {folder, subfolder, filename}}`, `{state: "missing"}` (gone, as on a second adopt of the same file) or `{state: "refused"}` (another namespace, outside the folder, a symlink). A taken name gets `_1`, `_2` ... |
 | `POST /couchy/files/move-owner {from, to}` | Re-homes one owner's files in `input` and `output`; answers `{input: {moved}, output: {moved}}` |
 | `GET /couchy/keys` | The namespace's key ids, modes, models grants and labels |
-| `POST /couchy/keys {mode: "ro" \| "rw", label, models?}` | Mints another key for the caller's namespace (`rw` caller only). `models` is `none`, `read` or `write`, no higher than the caller's (403 otherwise). Answers `{id, key, namespace, mode, models}` once; the key isn't kept |
+| `POST /couchy/keys {mode: "ro" \| "rw", label, models?}` | Mints another key for the caller's namespace (`rw` caller only). `models` is `none`, `read`, `load` or `write`, no higher than the caller's (403 otherwise). Answers `{id, key, namespace, mode, models}` once; the key isn't kept |
 | `POST /couchy/keys/revoke {id}` | Revokes another key of the namespace (`rw` caller only; not itself). Answers `{revoked}` |
 
 The path rules are those of couchyforms-helper's `files.py`: every path is resolved,
@@ -187,8 +192,8 @@ symlink (`models/checkpoints` pointing at a bigger disk) is fine.
 
 ### Routes
 
-All but the blob need a key whose models grant is `read` (the first four) or `write` (the
-rest), and all are also served under `/api/`. Every route that names a file takes `location`:
+All but the blob need a key whose models grant is `read` (the first five), `load` (pull,
+cancel and tickets) or `write` (delete), and all are also served under `/api/`. Every route that names a file takes `location`:
 `host` (the default) or a share's name.
 
 | Route | Does |
@@ -198,10 +203,10 @@ rest), and all are also served under `/api/`. Every route that names a file take
 | `GET /couchy/models/space` | Each volume that holds a models folder, and whether a pull may fetch pickle formats: `{volumes: [{location, folders, freeBytes, totalBytes}], allowPickle}` |
 | `GET /couchy/models/history?[since]` | Which hashed models ran together in ComfyUI's history: `{runs: [{at, sha256: [...]}]}`, oldest first, `at` in seconds, after `since` when given. No prompts, prompt ids, images or other inputs. Empty in store mode |
 | `GET /couchy/models/pulls/{id}` | `{id, state: queued \| running \| verifying \| done \| failed, bytesDone, bytesTotal, sha256?, error?}`. `bytesTotal` is 0 until it's known, and `sha256` is there once it's done. 404 for a pull this agent doesn't have, as after a restart |
-| `POST /couchy/models/pull {sha256, location, folder, path, size, source}` | `write`. Starts a pull and answers `{id}` at once (the same id for a pull of the same file to the same place that's still running). `source` is `{url, headers?}`, `{peer, ticket}` (`peer` being another agent's base URL) or `{presigned}` (a bucket object's presigned URL, minted by the API for this pull). A `url` may leave out `sha256`, `size` or both (see "Pulls") |
-| `POST /couchy/models/pulls/{id}/cancel` | `write`. Stops it and removes the partial file; answers its state |
+| `POST /couchy/models/pull {sha256, location, folder, path, size, source}` | `load`. Starts a pull and answers `{id}` at once (the same id for a pull of the same file to the same place that's still running). `source` is `{url, headers?}`, `{peer, ticket}` (`peer` being another agent's base URL) or `{presigned}` (a bucket object's presigned URL, minted by the API for this pull). A `url` may leave out `sha256`, `size` or both (see "Pulls") |
+| `POST /couchy/models/pulls/{id}/cancel` | `load`. Stops it and removes the partial file; answers its state |
 | `POST /couchy/models/delete {sha256, location, folder, path}` | `write`. Deletes the file only when its indexed hash is `sha256`. Answers `{state: deleted \| missing \| mismatch \| refused}`, with a `reason` for refused (`not_hashed` yet, a `symlink` or a bad `path`) |
-| `POST /couchy/models/tickets {sha256, location, ttl?}` | `write`. A one-time ticket for the file with that hash there, for another agent's pull: `{ticket, expiresAt}`. `ttl` is seconds, 300 by default and at most 3600. 404 when no hashed file there has that hash |
+| `POST /couchy/models/tickets {sha256, location, ttl?}` | `load`. A one-time ticket for the file with that hash there, for another agent's pull: `{ticket, expiresAt}`. `ttl` is seconds, 300 by default and at most 3600. 404 when no hashed file there has that hash |
 | `GET /couchy/models/blob/{sha256}` | No key: a ticket, in `X-Couchy-Agent-Ticket` or `?ticket`. Streams the file, with `Range`. A ticket is spent the first time it's shown, and is for one file and location; 403 otherwise |
 
 `error` on a failed pull is one of `exists` (a different file is at the target), `hash_mismatch`,

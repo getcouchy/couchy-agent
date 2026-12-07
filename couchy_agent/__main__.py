@@ -1,4 +1,4 @@
-"""python -m couchy_agent pair [--models write] | keys | config [...] | store --root <dir>
+"""python -m couchy_agent pair [--models load|write] | keys | config [...] | store --root <dir>
 
 Run it from the pack's folder (custom_nodes/couchy-agent), as the account
 ComfyUI runs as. It finds ComfyUI's user folder two levels up, as ComfyUI's
@@ -63,7 +63,8 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     pair = sub.add_parser("pair", help="print a fresh pairing code, replacing any waiting one")
     pair.add_argument("--models", choices=MODELS_GRANTS, default="read",
-                      help="the models grant the paired key gets (default read; write lets it pull and delete models)")
+                      help="the models grant the paired key gets (default read; load lets it pull models "
+                           "but not delete them; write lets it pull and delete them)")
     sub.add_parser("keys", help="list namespaces and key ids (never the keys)")
     cfg = sub.add_parser("config", help="show the agent's config, or set its model shares")
     cfg.add_argument("--share", action="append", default=None, metavar="NAME=PATH",
