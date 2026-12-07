@@ -18,7 +18,7 @@ git clone --depth 1 https://github.com/getcouchy/swarm ../swarm   # or: git -C .
 Then read `../swarm/PROTOCOL.md`. With a GitHub token and Linear credentials
 (`PROTOCOL.md`, "Where the work is"), run the tools from this checkout with
 this repository as home: `GITHUB_REPOSITORY=getcouchy/couchy-agent
-AGENT_REPOS=getcouchy/couchy-agent AGENT_NAME=<your name> node ../swarm/agent.mjs next`.
+AGENT_REPOS=getcouchy/couchy-agent AGENT_NAME=<your name> node ../swarm/agent.ts next`.
 
 ## Where the work is
 
