@@ -19,6 +19,7 @@ from . import models, obs
 from .config import Config
 from .hashing import Hasher, Index
 from .models_routes import ModelsRoutes
+from .moves import Moves
 from .pulls import Pulls
 from .routes import Agent, Folders
 from .store import Store, format_code
@@ -53,7 +54,9 @@ def build(user_dir, root, shares=None, index_dir=None):
     index = Index(store, index_dir or config.index_dir())
     hasher = Hasher(locations, index)
     pulls = Pulls(locations, hasher, config)
-    agent = Agent(store, Folders({}), models=ModelsRoutes(locations, index, hasher, pulls=pulls, tickets=Tickets()))
+    moves = Moves(locations, hasher, config)
+    agent = Agent(store, Folders({}), models=ModelsRoutes(locations, index, hasher, pulls=pulls, tickets=Tickets(),
+                                                          moves=moves))
     app = web.Application()
     agent.add_routes(app.router, files=False)
 
@@ -63,6 +66,7 @@ def build(user_dir, root, shares=None, index_dir=None):
     async def stopping(_app):
         hasher.stop()
         await pulls.close()
+        await moves.close()
 
     app.on_startup.append(started)
     app.on_cleanup.append(stopping)
