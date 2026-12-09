@@ -1,8 +1,9 @@
 """The /couchy/models routes: the inventory, a .safetensors header, the
 space on each volume and what ran together (read), pulls and tickets
-(load), and deletes (write). The blob route takes a ticket instead of a
+(load), and deletes and moves (write). The blob route takes a ticket instead of a
 key. A key whose models grant is none gets 403 everywhere, read gets 403
-on pulls, tickets and deletes, and load gets 403 on deletes.
+on pulls, tickets, deletes and moves, and load gets 403 on deletes and
+moves.
 
 Agent.add_routes adds these when it has a ModelsRoutes, so routes.py only
 grows by the call.
@@ -16,7 +17,7 @@ import os
 from aiohttp import web
 
 from . import history as history_mod
-from . import models, pulls as pulls_mod
+from . import models, moves as moves_mod, pulls as pulls_mod
 from .obs import sha12
 from .store import models_rank
 from .tickets import DEFAULT_TTL
@@ -25,13 +26,14 @@ log = logging.getLogger("couchy_agent.models")
 
 
 class ModelsRoutes:
-    def __init__(self, locations, index=None, hasher=None, pulls=None, tickets=None, history=None):
+    def __init__(self, locations, index=None, hasher=None, pulls=None, tickets=None, history=None, moves=None):
         self.locations = locations  # models.Locations
         self.index = index  # hashing.Index
         self.hasher = hasher  # hashing.Hasher: listings come from its last scan
         self.pulls = pulls  # pulls.Pulls
         self.tickets = tickets  # tickets.Tickets
         self.history = history  # () -> ComfyUI's history dict; None in store mode
+        self.moves = moves  # moves.Moves
 
     def add_routes(self, router, need):
         """need(request) is the Agent's key check: the grant, or it raises
@@ -48,6 +50,10 @@ class ModelsRoutes:
                 router.add_post(prefix + "/couchy/models/pulls/{id}/cancel", self.cancel)
             if self.hasher is not None:
                 router.add_post(prefix + "/couchy/models/delete", self.delete)
+            if self.hasher is not None and self.moves is not None:
+                router.add_post(prefix + "/couchy/models/moves/check", self.check_moves)
+                router.add_post(prefix + "/couchy/models/moves", self.move)
+                router.add_get(prefix + "/couchy/models/moves/{id}", self.move_state)
             if self.tickets is not None:
                 router.add_post(prefix + "/couchy/models/tickets", self.mint_ticket)
                 router.add_get(prefix + "/couchy/models/blob/{sha256}", self.blob)
@@ -211,6 +217,38 @@ class ModelsRoutes:
         os.remove(real)
         self.hasher.removed(location, folder, path)
         return {"state": "deleted"}
+
+    # Moves -------------------------------------------------------------------
+
+    async def check_moves(self, request):
+        self._need(request, "write")
+        body = await self._body(request)
+        asks = body.get("moves")
+        if not isinstance(asks, list) or len(asks) > moves_mod.MAX_CHECKS:
+            raise web.HTTPBadRequest(text=f"moves must be a list of at most {moves_mod.MAX_CHECKS} moves")
+        locs = await asyncio.to_thread(self.locations.all)
+        try:
+            out = await asyncio.to_thread(lambda: [self.moves.check(a, locs) for a in asks])
+        except moves_mod.BadMove as e:
+            raise web.HTTPBadRequest(text=str(e))
+        return web.json_response({"moves": out})
+
+    async def move(self, request):
+        self._need(request, "write")
+        body = await self._body(request)
+        locs = await asyncio.to_thread(self.locations.all)
+        try:
+            m = self.moves.start(body, locs)
+        except moves_mod.BadMove as e:
+            raise web.HTTPBadRequest(text=str(e))
+        return web.json_response({"id": m.id})
+
+    async def move_state(self, request):
+        self._need(request, "write")
+        m = self.moves.get(request.match_info["id"])
+        if m is None:
+            return web.json_response({"error": "no such move"}, status=404)
+        return web.json_response(m.view())
 
     # Tickets and the blob ------------------------------------------------------
 
