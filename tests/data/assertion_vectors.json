@@ -1,0 +1,134 @@
+{
+  "secret": "8f3a1c5e7d9b0a2c4e6f8a1b3c5d7e9f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d",
+  "signed": [
+    {
+      "name": "programs port",
+      "claims": {
+        "kid": "k_01",
+        "profile": "couchy-runner",
+        "namespace": "ns_abc",
+        "mode": "rw",
+        "models": "load",
+        "rid": "r1",
+        "exp": 1700000030,
+        "method": "GET",
+        "path": "/view"
+      },
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6ImtfMDEiLCJtZXRob2QiOiJHRVQiLCJtb2RlIjoicnciLCJtb2RlbHMiOiJsb2FkIiwibmFtZXNwYWNlIjoibnNfYWJjIiwicGF0aCI6Ii92aWV3IiwicHJvZmlsZSI6ImNvdWNoeS1ydW5uZXIiLCJyaWQiOiJyMSJ9.df8ae62055a8f7ea34eb6b76c478746801b95521d7ca67b650881ed6aa68ea3e"
+    },
+    {
+      "name": "port for the Comfy UI",
+      "claims": {
+        "kid": "",
+        "profile": "admin",
+        "namespace": "",
+        "mode": "",
+        "models": "",
+        "rid": "r2",
+        "exp": 1700000030,
+        "method": "GET",
+        "path": "/"
+      },
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6IiIsIm1ldGhvZCI6IkdFVCIsIm1vZGUiOiIiLCJtb2RlbHMiOiIiLCJuYW1lc3BhY2UiOiIiLCJwYXRoIjoiLyIsInByb2ZpbGUiOiJhZG1pbiIsInJpZCI6InIyIn0=.b973ab4544ee4811eb3ff0c201888a91c70feeebfa48b8fb7caeb37d89e0590f"
+    },
+    {
+      "name": "model blob",
+      "claims": {
+        "kid": "",
+        "profile": "ticket",
+        "namespace": "",
+        "mode": "",
+        "models": "",
+        "rid": "r3",
+        "exp": 1700000030,
+        "method": "GET",
+        "path": "/couchy/models/blob/ab12"
+      },
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6IiIsIm1ldGhvZCI6IkdFVCIsIm1vZGUiOiIiLCJtb2RlbHMiOiIiLCJuYW1lc3BhY2UiOiIiLCJwYXRoIjoiL2NvdWNoeS9tb2RlbHMvYmxvYi9hYjEyIiwicHJvZmlsZSI6InRpY2tldCIsInJpZCI6InIzIn0=.6d70646dbc23a5b2a79993491991547d4628df61624ee01d6a2d3adf9540939d"
+    },
+    {
+      "name": "prompt with its body hash",
+      "claims": {
+        "kid": "k_01",
+        "profile": "couchy-runner",
+        "namespace": "ns_abc",
+        "mode": "rw",
+        "models": "read",
+        "rid": "r4",
+        "exp": 1700000030,
+        "method": "POST",
+        "path": "/api/prompt",
+        "body": "337c7c0f178744ef51da6e9ce12d2a17d475e0a316c999cbea16329114ed31c8"
+      },
+      "raw_body": "{\"prompt\":{\"1\":{\"class_type\":\"KSampler\",\"inputs\":{}}},\"client_id\":\"c1\"}",
+      "header": "eyJib2R5IjoiMzM3YzdjMGYxNzg3NDRlZjUxZGE2ZTljZTEyZDJhMTdkNDc1ZTBhMzE2Yzk5OWNiZWExNjMyOTExNGVkMzFjOCIsImV4cCI6MTcwMDAwMDAzMCwia2lkIjoia18wMSIsIm1ldGhvZCI6IlBPU1QiLCJtb2RlIjoicnciLCJtb2RlbHMiOiJyZWFkIiwibmFtZXNwYWNlIjoibnNfYWJjIiwicGF0aCI6Ii9hcGkvcHJvbXB0IiwicHJvZmlsZSI6ImNvdWNoeS1ydW5uZXIiLCJyaWQiOiJyNCJ9.82562d41b7af0c7170335a98f3ed14fca3d05a61bd2045cc3ac5901b3f016ee5"
+    },
+    {
+      "name": "path kept as escaped, no HTML escaping",
+      "claims": {
+        "kid": "",
+        "profile": "admin",
+        "namespace": "",
+        "mode": "",
+        "models": "",
+        "rid": "r5",
+        "exp": 1700000030,
+        "method": "GET",
+        "path": "/userdata/workflows%2Fa\u0026b\u003cc\u003e.json"
+      },
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6IiIsIm1ldGhvZCI6IkdFVCIsIm1vZGUiOiIiLCJtb2RlbHMiOiIiLCJuYW1lc3BhY2UiOiIiLCJwYXRoIjoiL3VzZXJkYXRhL3dvcmtmbG93cyUyRmEmYjxjPi5qc29uIiwicHJvZmlsZSI6ImFkbWluIiwicmlkIjoicjUifQ==.396215d3e463a3833e2a8f10daba5ba8b8f9121c96839e6b8ddb2b1b3a56ba10"
+    }
+  ],
+  "verdicts": [
+    {
+      "name": "good",
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6ImtfMDEiLCJtZXRob2QiOiJHRVQiLCJtb2RlIjoicnciLCJtb2RlbHMiOiJsb2FkIiwibmFtZXNwYWNlIjoibnNfYWJjIiwicGF0aCI6Ii92aWV3IiwicHJvZmlsZSI6ImNvdWNoeS1ydW5uZXIiLCJyaWQiOiJyMSJ9.df8ae62055a8f7ea34eb6b76c478746801b95521d7ca67b650881ed6aa68ea3e",
+      "now": 1700000000
+    },
+    {
+      "name": "good at exp",
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6ImtfMDEiLCJtZXRob2QiOiJHRVQiLCJtb2RlIjoicnciLCJtb2RlbHMiOiJsb2FkIiwibmFtZXNwYWNlIjoibnNfYWJjIiwicGF0aCI6Ii92aWV3IiwicHJvZmlsZSI6ImNvdWNoeS1ydW5uZXIiLCJyaWQiOiJyMSJ9.df8ae62055a8f7ea34eb6b76c478746801b95521d7ca67b650881ed6aa68ea3e",
+      "now": 1700000030
+    },
+    {
+      "name": "expired a second after exp",
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6ImtfMDEiLCJtZXRob2QiOiJHRVQiLCJtb2RlIjoicnciLCJtb2RlbHMiOiJsb2FkIiwibmFtZXNwYWNlIjoibnNfYWJjIiwicGF0aCI6Ii92aWV3IiwicHJvZmlsZSI6ImNvdWNoeS1ydW5uZXIiLCJyaWQiOiJyMSJ9.df8ae62055a8f7ea34eb6b76c478746801b95521d7ca67b650881ed6aa68ea3e",
+      "now": 1700000031,
+      "error": "expired"
+    },
+    {
+      "name": "signed with another secret",
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6ImtfMDEiLCJtZXRob2QiOiJHRVQiLCJtb2RlIjoicnciLCJtb2RlbHMiOiJsb2FkIiwibmFtZXNwYWNlIjoibnNfYWJjIiwicGF0aCI6Ii92aWV3IiwicHJvZmlsZSI6ImNvdWNoeS1ydW5uZXIiLCJyaWQiOiJyMSJ9.6d836f320d438d0042972a236b95195aa9389714119dd19352e0ea802e119b66",
+      "now": 1700000000,
+      "error": "signature"
+    },
+    {
+      "name": "claims changed after signing",
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6IiIsIm1ldGhvZCI6IkdFVCIsIm1vZGUiOiIiLCJtb2RlbHMiOiIiLCJuYW1lc3BhY2UiOiIiLCJwYXRoIjoiLyIsInByb2ZpbGUiOiJhZG1pbiIsInJpZCI6InIyIn0=.df8ae62055a8f7ea34eb6b76c478746801b95521d7ca67b650881ed6aa68ea3e",
+      "now": 1700000000,
+      "error": "signature"
+    },
+    {
+      "name": "no signature",
+      "header": "eyJleHAiOjE3MDAwMDAwMzAsImtpZCI6ImtfMDEiLCJtZXRob2QiOiJHRVQiLCJtb2RlIjoicnciLCJtb2RlbHMiOiJsb2FkIiwibmFtZXNwYWNlIjoibnNfYWJjIiwicGF0aCI6Ii92aWV3IiwicHJvZmlsZSI6ImNvdWNoeS1ydW5uZXIiLCJyaWQiOiJyMSJ9",
+      "now": 1700000000,
+      "error": "malformed"
+    },
+    {
+      "name": "empty",
+      "header": "",
+      "now": 1700000000,
+      "error": "malformed"
+    }
+  ],
+  "health": [
+    {
+      "nonce": "00112233445566778899aabbccddeeff",
+      "answer": "320f8463bc71f1024c6e2a586b4e51128949fff1a7ea095e4493d9c3ee133706"
+    },
+    {
+      "nonce": "f0e1d2c3b4a5968778695a4b3c2d1e0f",
+      "answer": "32c893b2c446e323d358606a1de2747fe8d25275e181361643a30248980ee1c5"
+    }
+  ]
+}
