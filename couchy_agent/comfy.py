@@ -25,6 +25,7 @@ from . import scope as scope_mod
 from .config import Config
 from .hashing import Hasher, Index
 from .models_routes import ModelsRoutes
+from .moves import Moves
 from .pulls import Pulls
 from .routes import Agent, Folders
 from .store import TOKEN_ENV, TOKEN_MIN, Store, format_code
@@ -77,7 +78,7 @@ def setup():
     index = Index(store, config.index_dir())
     hasher = Hasher(locations, index)
     routes = ModelsRoutes(locations, index, hasher, pulls=Pulls(locations, hasher, config), tickets=Tickets(),
-                          history=_history)
+                          history=_history, moves=Moves(locations, hasher, config))
     agent = Agent(store, Folders(_dirs, folder_paths.annotated_filepath), models=routes)
     agent.hasher = hasher
     hasher.start()
