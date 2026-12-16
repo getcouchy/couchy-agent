@@ -12,7 +12,7 @@ import uuid
 
 from aiohttp import web
 
-from . import __version__, files, guard, perms
+from . import __version__, assertion, files, guard, perms
 from . import scope as scope_mod
 from .store import DEFAULT_MODELS, MODELS_GRANTS, Lockout, models_rank
 
@@ -88,6 +88,16 @@ class Agent:
     lockdown = "off"
     node_version = None
     on_paired = None
+    # Set by comfy.py when the environment names the proxy's assertion
+    # secret: an assertion.Verifier, and "enforce" or "log".
+    verifier = None
+    assertion = None
+
+    @property
+    def enforced(self):
+        """True behind the proxy with its assertion enforced: keys.json is
+        not read, and pair and keys are not served."""
+        return self.assertion == assertion.ENFORCE
 
     @functools.cached_property
     def scopes(self):
@@ -95,14 +105,31 @@ class Agent:
         return scope_mod.Scopes()
 
     def grant(self, request):
+        """The caller's grant: from the assertion the proxy signed when the
+        middleware verified one, else from keys.json, unless the assertion
+        is enforced, when keys.json is not read."""
+        claims = request.get(assertion.CLAIMS)
+        if claims is not None:
+            return assertion.grant(claims)
+        if self.enforced:
+            return None
         return self.store.authenticate(request_key(request))
+
+    def paired(self):
+        """Behind an enforcing proxy the server is paired through it."""
+        return self.enforced or self.store.paired()
 
     # Routes ----------------------------------------------------------------
 
     def add_routes(self, router, files=True):
-        """files=False (store mode) leaves out the namespaced file routes."""
+        """files=False (store mode) leaves out the namespaced file routes.
+        Behind an enforcing proxy, pair and keys are the proxy's."""
+        keys = not self.enforced
         for prefix in ("", "/api"):
-            router.add_post(prefix + "/couchy/pair", self.pair)
+            if keys:
+                router.add_post(prefix + "/couchy/pair", self.pair)
+            if self.verifier is not None:
+                router.add_get(prefix + assertion.HEALTH, assertion.health_handler(self.verifier))
             router.add_get(prefix + "/couchy/version", self.version)
             if files:
                 router.add_get(prefix + "/couchy/usage", self.usage)
@@ -110,9 +137,10 @@ class Agent:
                 router.add_post(prefix + "/couchy/files/delete", self.delete)
                 router.add_post(prefix + "/couchy/files/adopt", self.adopt)
                 router.add_post(prefix + "/couchy/files/move-owner", self.move_owner)
-            router.add_get(prefix + "/couchy/keys", self.list_keys)
-            router.add_post(prefix + "/couchy/keys", self.mint_key)
-            router.add_post(prefix + "/couchy/keys/revoke", self.revoke_key)
+            if keys:
+                router.add_get(prefix + "/couchy/keys", self.list_keys)
+                router.add_post(prefix + "/couchy/keys", self.mint_key)
+                router.add_post(prefix + "/couchy/keys/revoke", self.revoke_key)
         if self.models is not None:
             self.models.add_routes(router, self._need)
 
@@ -298,7 +326,7 @@ class Agent:
             return await self._check_upload(request, path)
         if method == "POST" and path == "/prompt":
             return await self._check_prompt(request)
-        if path in OLD_FILE_ROUTES and self.store.paired():
+        if path in OLD_FILE_ROUTES and self.paired():
             return _error(410, "this server is paired with Couchy: its files are reached through /couchy/ now")
         return None
 

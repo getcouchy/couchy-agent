@@ -20,7 +20,7 @@ import os
 import folder_paths
 from server import PromptServer
 
-from . import hook, lockdown, models, obs, perms
+from . import assertion, hook, lockdown, models, obs, perms
 from . import scope as scope_mod
 from .config import Config
 from .hashing import Hasher, Index
@@ -68,9 +68,11 @@ def _display_name(class_type):
 
 
 def setup():
+    mode = assertion.mode_from()
     store = Store(folder_paths.get_user_directory())
     store.ensure_dir()
-    store.migrate()  # keys from before the models grant get models: read
+    if mode != assertion.ENFORCE:
+        store.migrate()  # keys from before the models grant get models: read
     obs.models_logger()
     config = Config(store)
     locations = models.Locations(_host_models, config.shares, lambda: folder_paths.models_dir)
@@ -83,7 +85,14 @@ def setup():
     hasher.start()
 
     app = PromptServer.instance.app
-    if lockdown.enabled():
+    if mode is not None:
+        agent.verifier = assertion.Verifier(assertion.secret_path())
+        agent.assertion = mode
+        # Where lockdown's middleware goes, before the guard: it covers
+        # every route, and when it enforces it stands in lockdown's place.
+        app.middlewares.append(assertion.middleware(agent.verifier, mode))
+        log.warning("couchy-agent: the Couchy proxy's assertion is checked on every route (%s)", mode)
+    if lockdown.enabled() and mode != assertion.ENFORCE:
         app.middlewares.append(lockdown.middleware(agent))
         agent.lockdown = "on"
         log.warning("couchy-agent: lockdown is on: every ComfyUI route needs an agent key")
@@ -91,12 +100,20 @@ def setup():
     agent.add_routes(app.router)
     guard_files(agent)
 
-    for name, path, mode in perms.open_folders(_dirs()):
+    for name, path, bits in perms.open_folders(_dirs()):
         log.warning(
             "couchy-agent: ComfyUI's %s folder (%s) is open to other accounts on this machine (mode %o). "
             "Run ComfyUI as its own account with umask 077 and chmod -R go-rwx it; see couchy-agent's README.",
-            name, path, mode)
+            name, path, bits)
 
+    if mode != assertion.ENFORCE:
+        _pairing(store)
+    return agent
+
+
+def _pairing(store):
+    """The pod's pairing token and the pairing code, which keys.json's
+    pairing needs; behind an enforcing proxy the proxy pairs instead."""
     if store.arm_token(os.environ.get(TOKEN_ENV, "")):
         log.info("couchy-agent: a pairing token is set; it pairs once, with models: write")
     elif os.environ.get(TOKEN_ENV, "").strip():
@@ -106,7 +123,6 @@ def setup():
         log.warning("couchy-agent: pairing code %s (valid 24 hours, also in %s/pairing-code)", format_code(code), store.dir)
     else:
         log.info("couchy-agent: a pairing code is waiting in %s/pairing-code", store.dir)
-    return agent
 
 
 def guard_files(agent):
@@ -147,7 +163,7 @@ def entrypoint(agent):
     agent.on_paired = register
 
     def paired():
-        if agent.store.paired():
+        if agent.paired():
             agent.node_version = scope_mod.NODES_VERSION
             return True
         return False
