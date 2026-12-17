@@ -10,6 +10,7 @@ runs load.
 """
 
 import os
+import re
 import threading
 import warnings
 
@@ -36,7 +37,9 @@ def model():
                 net = lpips.LPIPS(pretrained=False, net="alex", verbose=False)
                 path = os.path.join(os.path.dirname(lpips.__file__), "weights", "v0.1", "alex.pth")
                 loaded = net.load_state_dict(torch.load(path, map_location="cpu", weights_only=False), strict=False)
-                if any(k.startswith("lin") for k in loaded.missing_keys):
+                # Only lin0..lin4 come from the file (lins.N are the same
+                # layers again; the rest is torchvision's AlexNet).
+                if any(re.match(r"lin\d", k) for k in loaded.missing_keys):
                     raise RuntimeError(f"LPIPS weights at {path} lack {loaded.missing_keys}")
                 net = net.eval()
             for p in net.parameters():
