@@ -161,6 +161,40 @@ change the agent. The cloud image (`cloud/`, see [its README](cloud/README.md)) 
   presigned pulls from the workspace's buckets work on a fresh host. `COUCHY_AGENT_INDEX_DIR`
   sets the index dir, ahead of `config --index-dir`.
 
+## Behind the Couchy proxy
+
+On a server where Couchy's ComfyUI proxy (`comfy-proxy` in getcouchy/couchy) stands in front
+of ComfyUI, the proxy holds the keys and signs an `X-Couchy-Assertion` header on every
+request it forwards. The chart sets:
+
+- **`COUCHY_AGENT_ASSERTION_SECRET=<shared>/assertion.secret`**, the hex secret the proxy
+  writes each time it starts. couchy-agent reads it again when a signature fails, so a proxy
+  restart needs no ComfyUI restart. Unset, couchy-agent behaves as the rest of this README says.
+- **`COUCHY_AGENT_ASSERTION=enforce`** (the default once the secret is set; any value but `log`
+  enforces) or **`log`**.
+- **`COUCHY_AGENT_ALLOWED_CLASSES=<shared>/allowed_classes.txt`**, the node classes the proxy
+  lets a `couchy-runner` key run, one per line. couchy-agent reads it again when it changes.
+
+With `enforce`, a request with no good assertion is 401 on every route ComfyUI serves (its own,
+ComfyUI-Manager's and couchy-agent's), its key, namespace, mode and models grant come from the
+assertion, a prompt's body must hash to the assertion's `body`, and the profile `ticket` is good
+on `GET /couchy/models/blob/{sha256}` only. `keys.json` is not read, `/couchy/pair` and
+`/couchy/keys` are not served, no pairing code is written, and lockdown's middleware is not
+installed: the assertion's stands in its place. With `log`, a request with no good assertion
+goes on and one line is logged, and keys, pairing and lockdown work as without the secret.
+
+A prompt whose assertion's profile is `couchy-runner` is checked again as ComfyUI queues it
+(`PromptQueue.put`), after every other node pack's `on_prompt` handler: each `class_type` must
+be on that list or start with `Couchy`, compared with the whole list. A graph that fails is not
+queued and the client gets 403 naming the classes; with `log` it is queued and one line is
+logged. Other profiles, and prompts with no assertion, are not checked here. With the variable
+unset nothing is checked here; with a list that can't be read only the `Couchy` classes pass.
+
+`GET /couchy/health` needs no assertion: it answers the hex HMAC-SHA256 of `X-Couchy-Nonce`
+under the secret, which is how the proxy checks couchy-agent shares its secret. It answers only
+a nonce of 32 lower-case hex characters, what the probe sends, and 400 to any other: the answer is
+signed with the assertions' own secret, so a nonce shaped like an assertion's claims would sign them.
+
 ## Models
 
 The models routes say what's on this host's disks, what a `.safetensors` file's header

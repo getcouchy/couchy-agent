@@ -143,11 +143,18 @@ def current(scopes, get_context):
     return scopes.get(ctx.prompt_id), ctx.node_id
 
 
-def watch_queue(queue, scopes):
+def watch_queue(queue, scopes, before_put=None):
     """Drop a prompt's scope when ComfyUI's PromptQueue is done with it:
     task_done (finished, failed or interrupted), delete_queue_item and
-    wipe_queue (deleted before it ran). Wraps the instance's methods."""
-    task_done, delete_item, wipe = queue.task_done, queue.delete_queue_item, queue.wipe_queue
+    wipe_queue (deleted before it ran). Wraps the instance's methods.
+    before_put(item), when given, runs before put and refuses the item by
+    raising (classes.put_check): the graph as it is queued, after every
+    on_prompt handler."""
+    task_done, delete_item, wipe, put = queue.task_done, queue.delete_queue_item, queue.wipe_queue, queue.put
+
+    def check_and_put(item, *args, **kwargs):
+        before_put(item)
+        return put(item, *args, **kwargs)
 
     def task_done_and_drop(item_id, *args, **kwargs):
         with queue.mutex:
@@ -183,3 +190,5 @@ def watch_queue(queue, scopes):
     queue.task_done = task_done_and_drop
     queue.delete_queue_item = delete_and_drop
     queue.wipe_queue = wipe_and_drop
+    if before_put is not None:
+        queue.put = check_and_put

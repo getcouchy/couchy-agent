@@ -12,7 +12,7 @@ import uuid
 
 from aiohttp import web
 
-from . import __version__, files, guard, perms
+from . import __version__, assertion, classes, files, guard, perms
 from . import scope as scope_mod
 from .store import DEFAULT_MODELS, MODELS_GRANTS, Lockout, models_rank
 
@@ -34,6 +34,7 @@ NAMESPACE_SCOPES = True
 
 # Where the /prompt guard leaves the prompt id it bound a scope to.
 _BOUND = web.RequestKey("couchy_agent_prompt_id", str) if hasattr(web, "RequestKey") else "couchy_agent_prompt_id"
+_RUNNER = web.RequestKey("couchy_agent_runner_prompt", str) if hasattr(web, "RequestKey") else "couchy_agent_runner_prompt"
 
 
 class Folders:
@@ -88,6 +89,21 @@ class Agent:
     lockdown = "off"
     node_version = None
     on_paired = None
+    # Set by comfy.py when the environment names the proxy's assertion
+    # secret: an assertion.Verifier, and "enforce" or "log".
+    verifier = None
+    assertion = None
+
+    @property
+    def enforced(self):
+        """True behind the proxy with its assertion enforced: keys.json is
+        not read, and pair and keys are not served."""
+        return self.assertion == assertion.ENFORCE
+
+    @functools.cached_property
+    def runner_prompts(self):
+        """Ids of the couchy-runner prompts being posted (classes.py)."""
+        return classes.RunnerPrompts()
 
     @functools.cached_property
     def scopes(self):
@@ -95,14 +111,31 @@ class Agent:
         return scope_mod.Scopes()
 
     def grant(self, request):
+        """The caller's grant: from the assertion the proxy signed when the
+        middleware verified one, else from keys.json, unless the assertion
+        is enforced, when keys.json is not read."""
+        claims = request.get(assertion.CLAIMS)
+        if claims is not None:
+            return assertion.grant(claims)
+        if self.enforced:
+            return None
         return self.store.authenticate(request_key(request))
+
+    def paired(self):
+        """Behind an enforcing proxy the server is paired through it."""
+        return self.enforced or self.store.paired()
 
     # Routes ----------------------------------------------------------------
 
     def add_routes(self, router, files=True):
-        """files=False (store mode) leaves out the namespaced file routes."""
+        """files=False (store mode) leaves out the namespaced file routes.
+        Behind an enforcing proxy, pair and keys are the proxy's."""
+        keys = not self.enforced
         for prefix in ("", "/api"):
-            router.add_post(prefix + "/couchy/pair", self.pair)
+            if keys:
+                router.add_post(prefix + "/couchy/pair", self.pair)
+            if self.verifier is not None:
+                router.add_get(prefix + assertion.HEALTH, assertion.health_handler(self.verifier))
             router.add_get(prefix + "/couchy/version", self.version)
             if files:
                 router.add_get(prefix + "/couchy/usage", self.usage)
@@ -110,9 +143,10 @@ class Agent:
                 router.add_post(prefix + "/couchy/files/delete", self.delete)
                 router.add_post(prefix + "/couchy/files/adopt", self.adopt)
                 router.add_post(prefix + "/couchy/files/move-owner", self.move_owner)
-            router.add_get(prefix + "/couchy/keys", self.list_keys)
-            router.add_post(prefix + "/couchy/keys", self.mint_key)
-            router.add_post(prefix + "/couchy/keys/revoke", self.revoke_key)
+            if keys:
+                router.add_get(prefix + "/couchy/keys", self.list_keys)
+                router.add_post(prefix + "/couchy/keys", self.mint_key)
+                router.add_post(prefix + "/couchy/keys/revoke", self.revoke_key)
         if self.models is not None:
             self.models.add_routes(router, self._need)
 
@@ -273,15 +307,22 @@ class Agent:
             if refusal is not None:
                 return refusal
             prompt_id = request.get(_BOUND)
-            if prompt_id is None:
+            runner = request.get(_RUNNER)
+            if prompt_id is None and runner is None:
                 return await handler(request)
             queued = False
+            mark = classes.RUNNER_POST.set(True) if runner is not None else None
             try:
                 response = await handler(request)
                 queued = response.status == 200
                 return response
+            except classes.Refused as e:  # at PromptQueue.put (scope.watch_queue)
+                return _error(403, str(e))
             finally:
-                if not queued:  # ComfyUI refused the prompt: it will never run
+                if runner is not None:
+                    classes.RUNNER_POST.reset(mark)
+                    self.runner_prompts.discard(runner)
+                if prompt_id is not None and not queued:  # ComfyUI refused the prompt: it will never run
                     self.scopes.drop(prompt_id)
 
         return couchy_agent_guard
@@ -302,7 +343,7 @@ class Agent:
             return await self._check_upload(request, path)
         if method == "POST" and path == "/prompt":
             return await self._check_prompt(request)
-        if path in OLD_FILE_ROUTES and self.store.paired():
+        if path in OLD_FILE_ROUTES and self.paired():
             return _error(410, "this server is paired with Couchy: its files are reached through /couchy/ now")
         return None
 
@@ -312,8 +353,32 @@ class Agent:
         root = base or self.folders.by_type(kind, "output")
         return guard.target_namespace(root, subfolder or "")
 
+    def _profile(self, request):
+        """The profile the proxy's assertion names; "" without one."""
+        claims = request.get(assertion.CLAIMS)
+        return claims.get("profile", "") if claims is not None else ""
+
+    def _resolved_read(self, filename, subfolder, kind):
+        """The namespace the file a /view-style reference names really is
+        in, or None outside couchy/."""
+        name, base = self.folders.annotated(filename or "")
+        root = base or self.folders.by_type(kind, "output")
+        return guard.resolved_namespace(root, subfolder or "", os.path.basename(name or ""), roots=self._roots())
+
+    def _roots(self):
+        """Every type root: a resolved path in any root's couchy/ is in a
+        namespace, whichever root the request named."""
+        dirs = self.folders.all()
+        return tuple(dirs[k] for k in ("input", "output", "temp") if dirs.get(k))
+
     def _check_view(self, request):
         q = request.rel_url.query
+        profile = self._profile(request)
+        if profile in guard.RESOLVED:
+            ns = self._resolved_read(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
+            if not guard.allows_resolved(profile, self.grant(request), ns):
+                return self._refuse(request, 403, "that file is outside what this key can read")
+            return None
         if files.TOP not in q.get("subfolder", "").lower():
             return None  # the fast path: nothing outside couchy/ is slowed
         ns = self._read_target(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
@@ -334,7 +399,12 @@ class Agent:
         if not isinstance(subfolder, str):
             subfolder = ""
         target = os.path.dirname(os.path.join(os.path.normpath(subfolder) if subfolder else "", filename))
-        if files.TOP in (subfolder + filename).lower():
+        profile = self._profile(request)
+        if profile in guard.RESOLVED:
+            root = self.folders.by_type(post.get("type"), "input")
+            if not guard.allows_resolved(profile, self.grant(request), guard.resolved_namespace(root, target, roots=self._roots()), write=True):
+                return self._refuse(request, 403, "uploads outside what this key can write are refused")
+        elif files.TOP in (subfolder + filename).lower():
             root = self.folders.by_type(post.get("type"), "input")
             ns = guard.target_namespace(root, target)
             if ns is not None and not guard.allows_write(self.grant(request), ns):
@@ -344,7 +414,11 @@ class Agent:
                 ref = json.loads(post.get("original_ref") or "{}")
             except (TypeError, ValueError):
                 return None
-            if isinstance(ref, dict):
+            if isinstance(ref, dict) and profile in guard.RESOLVED:
+                ns = self._resolved_read(ref.get("filename", ""), ref.get("subfolder", ""), ref.get("type", "output"))
+                if not guard.allows_resolved(profile, self.grant(request), ns):
+                    return self._refuse(request, 403, "that file is outside what this key can read")
+            elif isinstance(ref, dict):
                 ns = self._read_target(ref.get("filename", ""), ref.get("subfolder", ""), ref.get("type", "output"))
                 if ns is not None and not guard.allows_read(self.grant(request), ns):
                     return self._refuse(request, 403, "that file is in a Couchy namespace this key can't read")
@@ -362,7 +436,21 @@ class Agent:
         refused = guard.prompt_refusal(prompt, g)
         if refused:
             return self._refuse(request, 403, "this graph names a Couchy namespace this key can't reach: " + ", ".join(refused))
-        return self._bind_scope(request, body, g)
+        refusal = self._bind_scope(request, body, g)
+        claims = request.get(assertion.CLAIMS)
+        if refusal is None and claims is not None and claims.get("profile") == classes.RUNNER:
+            self._mark_runner(request, body)
+        return refusal
+
+    def _mark_runner(self, request, body):
+        """Note a couchy-runner prompt by its id, so the check at
+        PromptQueue.put knows to compare its classes with the allowlist."""
+        prompt_id = body.get("prompt_id")
+        if not isinstance(prompt_id, str):
+            prompt_id = body["prompt_id"] = str(uuid.uuid4())
+            request._read_bytes = json.dumps(body).encode()
+        self.runner_prompts.add(prompt_id)
+        request[_RUNNER] = prompt_id
 
     def _bind_scope(self, request, body, g):
         """Bind the prompt's run scope to its prompt id and take
