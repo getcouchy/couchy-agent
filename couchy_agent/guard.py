@@ -7,6 +7,14 @@ reads the request and passes the folder root it names.
 - POST /prompt is refused when any string in the graph names
   couchy/<ns>/ for a namespace the caller holds no key for.
 - Anything outside couchy/ is never touched, and costs one substring check.
+
+Behind the proxy, a request's assertion names its profile, and /view and
+the uploads go by the real path folder_paths resolves instead:
+
+- couchy-runner (the Couchy API) reaches only couchy/<its namespace>/.
+- admin (the port for the Comfy UI, which holds no namespace) reaches
+  anything outside couchy/, and a key's own namespace.
+- Any other profile (legacy) keeps the rules above.
 """
 
 import os
@@ -29,6 +37,29 @@ def target_namespace(root, subfolder):
         return None
     real = os.path.realpath(os.path.join(root, subfolder))
     return namespace_of(root, real)
+
+
+RUNNER = "couchy-runner"
+ADMIN = "admin"
+
+# The profiles whose /view and uploads go by the resolved path.
+RESOLVED = (RUNNER, ADMIN)
+
+
+def resolved_namespace(root, *parts):
+    """The namespace the real path of root/parts... lands in (lowercased),
+    "" for couchy/ itself, or None outside couchy/. Always resolves, so a
+    symlink outside couchy/ that points into it counts as inside."""
+    real = os.path.realpath(os.path.join(root, *(p for p in parts if p)))
+    return namespace_of(root, real)
+
+
+def allows_resolved(profile, grant, namespace, write=False):
+    """Whether a profile in RESOLVED may reach a resolved path in
+    namespace (resolved_namespace's answer)."""
+    if namespace is None:
+        return profile != RUNNER
+    return bool((allows_write if write else allows_read)(grant, namespace))
 
 
 def allows_read(grant, namespace):

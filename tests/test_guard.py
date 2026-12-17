@@ -31,6 +31,29 @@ class GuardTest(unittest.TestCase):
         os.symlink(self.t.path(f"output/couchy/{NS}"), self.t.path("output/shortcut-couchy"))
         self.assertEqual(guard.target_namespace(self.out, "shortcut-couchy/u1"), NS)
 
+    def test_resolved_namespace_follows_any_symlink(self):
+        self.assertEqual(guard.resolved_namespace(self.out, f"couchy/{NS}/u1/r1", "a.png"), NS)
+        self.assertIsNone(guard.resolved_namespace(self.out, "", "ComfyUI_0001.png"))
+        self.assertIsNone(guard.resolved_namespace(self.out, "../input"))
+        # A link whose name says nothing of couchy/ still lands in it.
+        os.symlink(self.t.path(f"output/couchy/{OTHER}"), self.t.path("output/renders"))
+        self.assertEqual(guard.resolved_namespace(self.out, "renders", "b.png"), OTHER)
+
+    def test_resolved_rules(self):
+        runner = dict(RW, profile=guard.RUNNER)
+        # couchy-runner: only its own namespace.
+        self.assertTrue(guard.allows_resolved(guard.RUNNER, runner, NS, write=True))
+        self.assertFalse(guard.allows_resolved(guard.RUNNER, runner, None))
+        self.assertFalse(guard.allows_resolved(guard.RUNNER, runner, ""))
+        self.assertFalse(guard.allows_resolved(guard.RUNNER, runner, OTHER))
+        self.assertFalse(guard.allows_resolved(guard.RUNNER, dict(RO, profile=guard.RUNNER), NS, write=True))
+        # admin: anything outside couchy/, and a key's own namespace.
+        self.assertTrue(guard.allows_resolved(guard.ADMIN, None, None))
+        self.assertFalse(guard.allows_resolved(guard.ADMIN, None, ""))
+        self.assertFalse(guard.allows_resolved(guard.ADMIN, None, NS))
+        self.assertTrue(guard.allows_resolved(guard.ADMIN, RO, NS))
+        self.assertFalse(guard.allows_resolved(guard.ADMIN, RO, OTHER))
+
     def test_grants(self):
         self.assertTrue(guard.allows_read(RO, NS))
         self.assertTrue(guard.allows_write(RW, NS))

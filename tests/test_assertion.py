@@ -9,7 +9,7 @@ import json
 import os
 import unittest
 
-from aiohttp import web
+from aiohttp import FormData, web
 from aiohttp.test_utils import AioHTTPTestCase
 
 from couchy_agent import assertion
@@ -124,8 +124,9 @@ class _App(AioHTTPTestCase):
         self.agent.add_routes(app.router)
         for path in ("/", "/object_info", "/api/object_info", "/history/x", BLOB, "/api" + BLOB):
             app.router.add_get(path, comfy)
-        for path in ("/prompt", "/api/prompt", "/manager/reboot"):
+        for path in ("/prompt", "/api/prompt", "/manager/reboot", "/upload/image"):
             app.router.add_post(path, comfy)
+        app.router.add_get("/view", comfy)
         return app
 
     async def asyncTearDown(self):
@@ -166,6 +167,54 @@ class EnforceTest(_App):
         r = await self.client.get("/", headers=self.h(kid="", namespace="", mode="", models="", profile="admin"))
         self.assertEqual(r.status, 200)
         self.assertEqual(self.seen, [None])
+
+    async def test_view_by_profile(self):
+        self.t.write("output/couchy/ns_abc/u1/a.png")
+        self.t.write("output/couchy/ns_other/u1/b.png")
+        self.t.write("output/ComfyUI_0001.png")
+        os.symlink(self.t.path("output/couchy/ns_other"), self.t.path("output/renders"))
+        mine = {"filename": "a.png", "subfolder": "couchy/ns_abc/u1", "type": "output"}
+        theirs = {"filename": "b.png", "subfolder": "couchy/ns_other/u1", "type": "output"}
+        linked = {"filename": "b.png", "subfolder": "renders/u1", "type": "output"}
+        plain = {"filename": "ComfyUI_0001.png", "type": "output"}
+        admin = dict(kid="", namespace="", mode="", models="", profile="admin")
+        for profile, params, status in (
+                ("couchy-runner", mine, 200), ("couchy-runner", theirs, 403), ("couchy-runner", linked, 403),
+                ("couchy-runner", plain, 403), ("admin", plain, 200), ("admin", mine, 403), ("admin", linked, 403),
+                ("admin-key", mine, 200), ("admin-key", theirs, 403), ("admin-key", plain, 200)):
+            with self.subTest(profile=profile, params=params):
+                over = admin if profile == "admin" else dict(profile="admin") if profile == "admin-key" else {}
+                if status == 403:
+                    with self.assertLogs("couchy_agent", "WARNING"):
+                        r = await self.client.get("/view", params=params, headers=self.h(**over))
+                else:
+                    r = await self.client.get("/view", params=params, headers=self.h(**over))
+                self.assertEqual(r.status, status)
+
+    async def test_upload_by_profile(self):
+        os.makedirs(self.t.path("input/couchy/ns_other"))
+        os.symlink(self.t.path("input/couchy/ns_other"), self.t.path("input/pasted"))
+
+        def form(subfolder):
+            f = FormData()
+            f.add_field("image", b"png", filename="up.png", content_type="image/png")
+            f.add_field("subfolder", subfolder)
+            f.add_field("type", "input")
+            return f
+
+        admin = dict(kid="", namespace="", mode="", models="", profile="admin")
+        for over, subfolder, status in (
+                ({}, "couchy/ns_abc/u1", 200), ({}, "", 403), ({}, "couchy/ns_other", 403), ({}, "pasted", 403),
+                (dict(mode="ro"), "couchy/ns_abc/u1", 403),
+                (admin, "", 200), (admin, "couchy/ns_abc", 403), (admin, "pasted", 403)):
+            with self.subTest(over=over, subfolder=subfolder):
+                h = self.h(method="POST", path="/upload/image", **over)
+                if status == 403:
+                    with self.assertLogs("couchy_agent", "WARNING"):
+                        r = await self.client.post("/upload/image", data=form(subfolder), headers=h)
+                else:
+                    r = await self.client.post("/upload/image", data=form(subfolder), headers=h)
+                self.assertEqual(r.status, status)
 
     async def test_health_needs_no_assertion(self):
         for h in VECTORS["health"]:
