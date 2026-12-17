@@ -9,7 +9,8 @@ writes to the shared volume:
 
   COUCHY_AGENT_ALLOWED_CLASSES=<shared>/allowed_classes.txt
 
-one class per line, re-read when its mtime, size or inode changes. A class
+one class per line, exactly as written (a name may end in a space), re-read
+when its mtime, size or inode changes. A class
 is allowed when it is on the list or starts with "Couchy" (a rule, not a
 line). A list that can't be read allows only the Couchy classes: the check
 fails closed.
@@ -40,6 +41,17 @@ def path_from(env=None):
     return (env if env is not None else os.environ).get(ENV, "").strip()
 
 
+def _names(lines):
+    """Each line's class name exactly as written: a name may start or end
+    with a space (some packs register "LayerUtility: If ", with one), so only
+    the line ending, \\n or \\r\\n, is dropped. A line that is empty or
+    only spaces names nothing."""
+    for line in lines:
+        name = line.removesuffix("\n").removesuffix("\r")
+        if name.strip():
+            yield name
+
+
 class Allowlist:
     def __init__(self, path):
         self.path = path
@@ -61,8 +73,8 @@ class Allowlist:
         with self._lock:
             if stamp != self._stamp:
                 try:
-                    with open(self.path, encoding="utf-8") as f:
-                        self._names = frozenset(line.strip() for line in f if line.strip())
+                    with open(self.path, encoding="utf-8", newline="") as f:
+                        self._names = frozenset(_names(f))
                     self._stamp = stamp
                 except (OSError, UnicodeDecodeError) as e:
                     log.warning("couchy-agent: can't read the allowed classes (%s): %s", self.path, e)
