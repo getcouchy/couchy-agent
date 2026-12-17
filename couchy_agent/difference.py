@@ -9,6 +9,7 @@ score is one pass over two pictures, and the GPU is left to the models the
 runs load.
 """
 
+import os
 import threading
 import warnings
 
@@ -26,7 +27,18 @@ def model():
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", UserWarning)  # torchvision's on lpips's pretrained=
                 import lpips
-                net = lpips.LPIPS(net="alex", verbose=False).eval()
+                import torch
+                # lpips loads its own weights with a bare torch.load, which
+                # torch 2.6 and later refuse: they default to
+                # weights_only=True, and the lpips package ships its weights
+                # in the old format. Load them here instead, from the file
+                # inside the installed package, which is trusted.
+                net = lpips.LPIPS(pretrained=False, net="alex", verbose=False)
+                path = os.path.join(os.path.dirname(lpips.__file__), "weights", "v0.1", "alex.pth")
+                loaded = net.load_state_dict(torch.load(path, map_location="cpu", weights_only=False), strict=False)
+                if any(k.startswith("lin") for k in loaded.missing_keys):
+                    raise RuntimeError(f"LPIPS weights at {path} lack {loaded.missing_keys}")
+                net = net.eval()
             for p in net.parameters():
                 p.requires_grad_(False)
             _model = net
