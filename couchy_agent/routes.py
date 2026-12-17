@@ -340,8 +340,32 @@ class Agent:
         root = base or self.folders.by_type(kind, "output")
         return guard.target_namespace(root, subfolder or "")
 
+    def _profile(self, request):
+        """The profile the proxy's assertion names; "" without one."""
+        claims = request.get(assertion.CLAIMS)
+        return claims.get("profile", "") if claims is not None else ""
+
+    def _resolved_read(self, filename, subfolder, kind):
+        """The namespace the file a /view-style reference names really is
+        in, or None outside couchy/."""
+        name, base = self.folders.annotated(filename or "")
+        root = base or self.folders.by_type(kind, "output")
+        return guard.resolved_namespace(root, subfolder or "", os.path.basename(name or ""), roots=self._roots())
+
+    def _roots(self):
+        """Every type root: a resolved path in any root's couchy/ is in a
+        namespace, whichever root the request named."""
+        dirs = self.folders.all()
+        return tuple(dirs[k] for k in ("input", "output", "temp") if dirs.get(k))
+
     def _check_view(self, request):
         q = request.rel_url.query
+        profile = self._profile(request)
+        if profile in guard.RESOLVED:
+            ns = self._resolved_read(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
+            if not guard.allows_resolved(profile, self.grant(request), ns):
+                return self._refuse(request, 403, "that file is outside what this key can read")
+            return None
         if files.TOP not in q.get("subfolder", "").lower():
             return None  # the fast path: nothing outside couchy/ is slowed
         ns = self._read_target(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
@@ -362,7 +386,12 @@ class Agent:
         if not isinstance(subfolder, str):
             subfolder = ""
         target = os.path.dirname(os.path.join(os.path.normpath(subfolder) if subfolder else "", filename))
-        if files.TOP in (subfolder + filename).lower():
+        profile = self._profile(request)
+        if profile in guard.RESOLVED:
+            root = self.folders.by_type(post.get("type"), "input")
+            if not guard.allows_resolved(profile, self.grant(request), guard.resolved_namespace(root, target, roots=self._roots()), write=True):
+                return self._refuse(request, 403, "uploads outside what this key can write are refused")
+        elif files.TOP in (subfolder + filename).lower():
             root = self.folders.by_type(post.get("type"), "input")
             ns = guard.target_namespace(root, target)
             if ns is not None and not guard.allows_write(self.grant(request), ns):
@@ -372,7 +401,11 @@ class Agent:
                 ref = json.loads(post.get("original_ref") or "{}")
             except (TypeError, ValueError):
                 return None
-            if isinstance(ref, dict):
+            if isinstance(ref, dict) and profile in guard.RESOLVED:
+                ns = self._resolved_read(ref.get("filename", ""), ref.get("subfolder", ""), ref.get("type", "output"))
+                if not guard.allows_resolved(profile, self.grant(request), ns):
+                    return self._refuse(request, 403, "that file is outside what this key can read")
+            elif isinstance(ref, dict):
                 ns = self._read_target(ref.get("filename", ""), ref.get("subfolder", ""), ref.get("type", "output"))
                 if ns is not None and not guard.allows_read(self.grant(request), ns):
                     return self._refuse(request, 403, "that file is in a Couchy namespace this key can't read")
