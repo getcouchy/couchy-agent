@@ -27,7 +27,10 @@ git clone https://github.com/getcouchy/couchy-agent custom_nodes/couchy-agent
 Or install couchy-agent from ComfyUI-Manager: each release is in the
 [Comfy Registry](https://registry.comfy.org/nodes/couchy-agent) at its version.
 
-It needs Python 3.10+, macOS or Linux, and nothing beyond what ComfyUI installs. It was
+It needs Python 3.10+, macOS or Linux, and beyond what ComfyUI installs only `lpips`
+(`requirements.txt`, which ComfyUI-Manager installs), for Couchy LPIPS. Install it yourself
+after a `git clone`: `pip install -r custom_nodes/couchy-agent/requirements.txt` in ComfyUI's
+Python. The rest of the agent runs without it. It was
 checked against ComfyUI 0.44.0.
 
 ## Pairing
@@ -368,7 +371,8 @@ key, has no scope.
 
 ## Couchy's file nodes
 
-On a paired server the agent registers seven V3 nodes (`comfy_api.latest`) under the category
+On a paired server the agent registers seven V3 file nodes (`comfy_api.latest`), and Couchy LPIPS
+(below), under the category
 `couchy`. A server paired after start-up gets them at pairing. They take an upload id, not a
 path, and the work is the stock node's on the resolved file, so outputs, EXIF and alpha handling,
 numbering and PNG metadata are ComfyUI's own.
@@ -389,6 +393,22 @@ run.", naming the node. Saves are never answered from another run's cache. Video
 API's prefix rewrite; there's no Couchy video save node.
 
 `nodes` in `GET /couchy/usage` and `/couchy/version` is 2 since the latent nodes (1 before).
+It counts the file nodes the API swaps in, so Couchy LPIPS (below) left it at 2: the API looks
+for that node in `object_info`.
+
+### Couchy LPIPS
+
+`CouchyLPIPS` (Couchy LPIPS, category `couchy`, registered with the file nodes) scores how
+different two pictures look, for a sweep's difference from reference: inputs `image_a` and
+`image_b` (IMAGE), one FLOAT out, the LPIPS distance with the `lpips` package's default network
+(AlexNet). The same picture scores about 0, and the score is the same in either order. Pictures
+of different sizes are scored at the smaller height and width; each side must be at least 32
+pixels. A batch is scored picture by picture and the mean returned, a batch of one against each
+picture of the other. It opens no file, so it runs outside a Couchy run too.
+
+The network loads on the first score and stays loaded, on the CPU, leaving the GPU to the runs'
+models. `lpips` comes from `requirements.txt`; on its first load it downloads AlexNet's weights
+(torchvision's, about 230 MB) into torch's cache.
 
 ### The latent file
 
@@ -567,6 +587,14 @@ ComfyUI's requirements installed:
 git clone https://github.com/comfyanonymous/ComfyUI ~/ComfyUI && git -C ~/ComfyUI checkout 483dae4
 pip install -r ~/ComfyUI/requirements.txt
 COMFYUI_PATH=~/ComfyUI python3 -m unittest discover -s tests -t .
+```
+
+`tests/test_difference.py` scores small pictures with Couchy LPIPS's network. It's skipped
+unless torch and `lpips` are installed (CI's `lpips` job installs them):
+
+```sh
+pip install torch torchvision -r requirements.txt
+python3 -m unittest tests.test_difference
 ```
 
 ## License

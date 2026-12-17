@@ -200,6 +200,11 @@ class NodesTest(unittest.TestCase):
             self.assertEqual(schema.category, "couchy")
             self.assertTrue(comfy_nodes.NODE_DISPLAY_NAME_MAPPINGS[schema.node_id].startswith("Couchy "))
 
+    def test_lpips_takes_two_images_and_gives_a_float(self):
+        info = couchy_nodes.CouchyLPIPS.INPUT_TYPES()["required"]
+        self.assertEqual({k: v[0] for k, v in info.items()}, {"image_a": "IMAGE", "image_b": "IMAGE"})
+        self.assertEqual(tuple(couchy_nodes.CouchyLPIPS.RETURN_TYPES), ("FLOAT",))
+
     def test_load_image_matches_stock(self):
         rel = f"couchy/{NS}/u1/up1.png"
         image, mask = in_context(scope(), lambda: couchy_nodes.CouchyLoadImage.execute("up1").args)
