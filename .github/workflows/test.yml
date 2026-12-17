@@ -1,5 +1,6 @@
 # The unit tests (README, "Test"), on every pull request and push to main.
-# tests/test_comfyui.py skips here: it needs a ComfyUI checkout.
+# tests/test_comfyui.py skips here: it needs a ComfyUI checkout. The lpips job
+# runs tests/test_difference.py, which the unittest job skips.
 name: Test
 
 on:
@@ -28,3 +29,19 @@ jobs:
           python-version: "3.10"
       - run: pip install aiohttp
       - run: python3 -m unittest discover -s tests -t .
+
+  # Couchy LPIPS's score (tests/test_difference.py), which the job above
+  # skips: it needs torch and lpips. The CPU build of torch, as ComfyUI's
+  # --cpu; lpips downloads AlexNet's weights on its first run.
+  lpips:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+      - run: pip install -r requirements.txt
+      - run: python3 -m unittest tests.test_difference -v

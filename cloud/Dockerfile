@@ -32,7 +32,8 @@ RUN rm -rf /opt/comfyui/ComfyUI/custom_nodes/comfyform-helper/.git \
     && if [ -f /opt/comfyui/ComfyUI/custom_nodes/comfyform-helper/requirements.txt ]; then \
          /opt/comfyui/venv/bin/pip install -r /opt/comfyui/ComfyUI/custom_nodes/comfyform-helper/requirements.txt; fi
 
-COPY __init__.py pyproject.toml README.md /opt/comfyui/ComfyUI/custom_nodes/couchy-agent/
+COPY __init__.py pyproject.toml requirements.txt README.md /opt/comfyui/ComfyUI/custom_nodes/couchy-agent/
+RUN /opt/comfyui/venv/bin/pip install -r /opt/comfyui/ComfyUI/custom_nodes/couchy-agent/requirements.txt
 COPY couchy_agent /opt/comfyui/ComfyUI/custom_nodes/couchy-agent/couchy_agent
 COPY cloud/start.sh cloud/Caddyfile cloud/tls.py /opt/couchy-cloud/
 

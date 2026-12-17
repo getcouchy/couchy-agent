@@ -1,0 +1,3 @@
+# The pack's needs beyond what ComfyUI installs. lpips scores Couchy LPIPS
+# (couchy_agent/difference.py); it uses ComfyUI's torch and torchvision.
+lpips>=0.1.4

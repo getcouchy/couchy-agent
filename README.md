@@ -27,7 +27,10 @@ git clone https://github.com/getcouchy/couchy-agent custom_nodes/couchy-agent
 Or install couchy-agent from ComfyUI-Manager: each release is in the
 [Comfy Registry](https://registry.comfy.org/nodes/couchy-agent) at its version.
 
-It needs Python 3.10+, macOS or Linux, and nothing beyond what ComfyUI installs. It was
+It needs Python 3.10+, macOS or Linux, and beyond what ComfyUI installs only `lpips`
+(`requirements.txt`, which ComfyUI-Manager installs), for Couchy LPIPS. Install it yourself
+after a `git clone`: `pip install -r custom_nodes/couchy-agent/requirements.txt` in ComfyUI's
+Python. The rest of the agent runs without it. It was
 checked against ComfyUI 0.44.0.
 
 ## Pairing
@@ -229,6 +232,9 @@ cancel and tickets) or `write` (delete), and all are also served under `/api/`. 
 | `POST /couchy/models/pull {sha256, location, folder, path, size, source}` | `load`. Starts a pull and answers `{id}` at once (the same id for a pull of the same file to the same place that's still running). `source` is `{url, headers?}`, `{peer, ticket}` (`peer` being another agent's base URL) or `{presigned}` (a bucket object's presigned URL, minted by the API for this pull). A `url` may leave out `sha256`, `size` or both (see "Pulls") |
 | `POST /couchy/models/pulls/{id}/cancel` | `load`. Stops it and removes the partial file; answers its state |
 | `POST /couchy/models/delete {sha256, location, folder, path}` | `write`. Deletes the file only when its indexed hash is `sha256`. Answers `{state: deleted \| missing \| mismatch \| refused}`, with a `reason` for refused (`not_hashed` yet, a `symlink` or a bad `path`) |
+| `POST /couchy/models/moves/check {moves: [{sha256, location, folder, path, to}]}` | `write`. Says what each move would do, changing nothing, in the same order (at most 500): `{state: ready \| there \| refused, reason, sameDisk, needBytes, freeBytes}`. `there`: `to` already holds this same file under this name, so only the old copy would be removed. A `reason` for refused: `exists` (a different file has the name there), `no_room`, `symlink`, `changed` (not the file whose hash is `sha256` any more), `missing` or `path`. `sameDisk` false means a copy, a check of its SHA-256, then a delete, and `needBytes` is the file's size |
+| `POST /couchy/models/moves {sha256, location, folder, path, to}` | `write`. Moves the file from `folder` to `to` in its location, keeping `path` (`misc/qwen/a.safetensors` becomes `text_encoders/qwen/a.safetensors`), never over another file, and only while its indexed hash is `sha256`. Answers `{id}` at once: the same id for the same ask, so asking again after a restart carries on from the partial file. The moved file is listed at its new path with its hash at once |
+| `GET /couchy/models/moves/{id}` | `write`. `{id, state: running \| done \| failed, bytesDone, bytesTotal, reason}`, `reason` being a check's reason or `io`. 404 for a move this agent doesn't have, as after a restart |
 | `POST /couchy/models/tickets {sha256, location, ttl?}` | `load`. A one-time ticket for the file with that hash there, for another agent's pull: `{ticket, expiresAt}`. `ttl` is seconds, 300 by default and at most 3600. 404 when no hashed file there has that hash |
 | `GET /couchy/models/blob/{sha256}` | No key: a ticket, in `X-Couchy-Agent-Ticket` or `?ticket`. Streams the file, with `Range`. A ticket is spent the first time it's shown, and is for one file and location; 403 otherwise |
 
@@ -391,7 +397,8 @@ key, has no scope.
 
 ## Couchy's file nodes
 
-On a paired server the agent registers seven V3 nodes (`comfy_api.latest`) under the category
+On a paired server the agent registers seven V3 file nodes (`comfy_api.latest`), and Couchy LPIPS
+(below), under the category
 `couchy`. A server paired after start-up gets them at pairing. They take an upload id, not a
 path, and the work is the stock node's on the resolved file, so outputs, EXIF and alpha handling,
 numbering and PNG metadata are ComfyUI's own.
@@ -412,6 +419,22 @@ run.", naming the node. Saves are never answered from another run's cache. Video
 API's prefix rewrite; there's no Couchy video save node.
 
 `nodes` in `GET /couchy/usage` and `/couchy/version` is 2 since the latent nodes (1 before).
+It counts the file nodes the API swaps in, so Couchy LPIPS (below) left it at 2: the API looks
+for that node in `object_info`.
+
+### Couchy LPIPS
+
+`CouchyLPIPS` (Couchy LPIPS, category `couchy`, registered with the file nodes) scores how
+different two pictures look, for a sweep's difference from reference: inputs `image_a` and
+`image_b` (IMAGE), one FLOAT out, the LPIPS distance with the `lpips` package's default network
+(AlexNet). The same picture scores about 0, and the score is the same in either order. Pictures
+of different sizes are scored at the smaller height and width; each side must be at least 32
+pixels. A batch is scored picture by picture and the mean returned, a batch of one against each
+picture of the other. It opens no file, so it runs outside a Couchy run too.
+
+The network loads on the first score and stays loaded, on the CPU, leaving the GPU to the runs'
+models. `lpips` comes from `requirements.txt`; on its first load it downloads AlexNet's weights
+(torchvision's, about 230 MB) into torch's cache.
 
 ### The latent file
 
@@ -590,6 +613,14 @@ ComfyUI's requirements installed:
 git clone https://github.com/comfyanonymous/ComfyUI ~/ComfyUI && git -C ~/ComfyUI checkout 483dae4
 pip install -r ~/ComfyUI/requirements.txt
 COMFYUI_PATH=~/ComfyUI python3 -m unittest discover -s tests -t .
+```
+
+`tests/test_difference.py` scores small pictures with Couchy LPIPS's network. It's skipped
+unless torch and `lpips` are installed (CI's `lpips` job installs them):
+
+```sh
+pip install torch torchvision -r requirements.txt
+python3 -m unittest tests.test_difference
 ```
 
 ## License
