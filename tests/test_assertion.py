@@ -13,6 +13,7 @@ import unittest
 from aiohttp import FormData, web
 from aiohttp.test_utils import AioHTTPTestCase
 
+import couchy_agent
 from couchy_agent import assertion
 from couchy_agent.routes import Agent, Folders
 from couchy_agent.store import Lockout, Store
@@ -162,7 +163,7 @@ class EnforceTest(_App):
                                       "profile": "couchy-runner"}])
         r = await self.client.get("/couchy/version", headers=self.h())
         self.assertEqual(r.status, 200)
-        self.assertEqual((await r.json())["version"], "0.10.0")
+        self.assertEqual((await r.json())["version"], couchy_agent.__version__)
 
     async def test_the_comfy_ui_port_has_no_key(self):
         r = await self.client.get("/", headers=self.h(kid="", namespace="", mode="", models="", profile="admin"))
