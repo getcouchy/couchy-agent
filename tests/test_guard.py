@@ -39,6 +39,17 @@ class GuardTest(unittest.TestCase):
         os.symlink(self.t.path(f"output/couchy/{OTHER}"), self.t.path("output/renders"))
         self.assertEqual(guard.resolved_namespace(self.out, "renders", "b.png"), OTHER)
 
+    def test_a_link_into_another_roots_namespace_is_that_namespace(self):
+        # output/inputs -> input/: ComfyUI's own check passes it, so the
+        # namespace has to be found under every type root, not just output's.
+        self.t.write(f"input/couchy/{OTHER}/u1/b.png")
+        os.symlink(self.t.dirs["input"], self.t.path("output/inputs"))
+        roots = tuple(self.t.dirs[k] for k in ("input", "output", "temp"))
+        self.assertEqual(guard.resolved_namespace(self.out, f"inputs/couchy/{OTHER}/u1", "b.png", roots=roots), OTHER)
+        self.assertEqual(guard.resolved_namespace(self.out, "inputs/couchy", roots=roots), "")
+        self.assertIsNone(guard.resolved_namespace(self.out, "inputs", "c.png", roots=roots))
+        self.assertFalse(guard.allows_resolved(guard.ADMIN, None, OTHER))
+
     def test_resolved_rules(self):
         runner = dict(RW, profile=guard.RUNNER)
         # couchy-runner: only its own namespace.

@@ -46,12 +46,19 @@ ADMIN = "admin"
 RESOLVED = (RUNNER, ADMIN)
 
 
-def resolved_namespace(root, *parts):
+def resolved_namespace(root, *parts, roots=()):
     """The namespace the real path of root/parts... lands in (lowercased),
     "" for couchy/ itself, or None outside couchy/. Always resolves, so a
-    symlink outside couchy/ that points into it counts as inside."""
+    symlink outside couchy/ that points into it counts as inside. roots are
+    the other type roots (input, output, temp): a link out of root into
+    another root's couchy/ counts as inside that namespace too."""
     real = os.path.realpath(os.path.join(root, *(p for p in parts if p)))
-    return namespace_of(root, real)
+    for r in (root, *roots):
+        if r:
+            ns = namespace_of(r, real)
+            if ns is not None:
+                return ns
+    return None
 
 
 def allows_resolved(profile, grant, namespace, write=False):

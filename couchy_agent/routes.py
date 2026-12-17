@@ -346,7 +346,13 @@ class Agent:
         in, or None outside couchy/."""
         name, base = self.folders.annotated(filename or "")
         root = base or self.folders.by_type(kind, "output")
-        return guard.resolved_namespace(root, subfolder or "", os.path.basename(name or ""))
+        return guard.resolved_namespace(root, subfolder or "", os.path.basename(name or ""), roots=self._roots())
+
+    def _roots(self):
+        """Every type root: a resolved path in any root's couchy/ is in a
+        namespace, whichever root the request named."""
+        dirs = self.folders.all()
+        return tuple(dirs[k] for k in ("input", "output", "temp") if dirs.get(k))
 
     def _check_view(self, request):
         q = request.rel_url.query
@@ -379,7 +385,7 @@ class Agent:
         profile = self._profile(request)
         if profile in guard.RESOLVED:
             root = self.folders.by_type(post.get("type"), "input")
-            if not guard.allows_resolved(profile, self.grant(request), guard.resolved_namespace(root, target), write=True):
+            if not guard.allows_resolved(profile, self.grant(request), guard.resolved_namespace(root, target, roots=self._roots()), write=True):
                 return self._refuse(request, 403, "uploads outside what this key can write are refused")
         elif files.TOP in (subfolder + filename).lower():
             root = self.folders.by_type(post.get("type"), "input")

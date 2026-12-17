@@ -173,6 +173,9 @@ class EnforceTest(_App):
         self.t.write("output/couchy/ns_other/u1/b.png")
         self.t.write("output/ComfyUI_0001.png")
         os.symlink(self.t.path("output/couchy/ns_other"), self.t.path("output/renders"))
+        self.t.write("input/couchy/ns_other/u1/c.png")
+        os.symlink(self.t.path("input"), self.t.path("output/inputs"))
+        across = {"filename": "c.png", "subfolder": "inputs/couchy/ns_other/u1", "type": "output"}
         mine = {"filename": "a.png", "subfolder": "couchy/ns_abc/u1", "type": "output"}
         theirs = {"filename": "b.png", "subfolder": "couchy/ns_other/u1", "type": "output"}
         linked = {"filename": "b.png", "subfolder": "renders/u1", "type": "output"}
@@ -181,6 +184,7 @@ class EnforceTest(_App):
         for profile, params, status in (
                 ("couchy-runner", mine, 200), ("couchy-runner", theirs, 403), ("couchy-runner", linked, 403),
                 ("couchy-runner", plain, 403), ("admin", plain, 200), ("admin", mine, 403), ("admin", linked, 403),
+                ("admin", across, 403), ("couchy-runner", across, 403), ("admin-key", across, 403),
                 ("admin-key", mine, 200), ("admin-key", theirs, 403), ("admin-key", plain, 200)):
             with self.subTest(profile=profile, params=params):
                 over = admin if profile == "admin" else dict(profile="admin") if profile == "admin-key" else {}
@@ -194,26 +198,29 @@ class EnforceTest(_App):
     async def test_upload_by_profile(self):
         os.makedirs(self.t.path("input/couchy/ns_other"))
         os.symlink(self.t.path("input/couchy/ns_other"), self.t.path("input/pasted"))
+        os.symlink(self.t.path("input"), self.t.path("temp/inputs"))
 
-        def form(subfolder):
+        def form(subfolder, kind="input"):
             f = FormData()
             f.add_field("image", b"png", filename="up.png", content_type="image/png")
             f.add_field("subfolder", subfolder)
-            f.add_field("type", "input")
+            f.add_field("type", kind)
             return f
 
         admin = dict(kid="", namespace="", mode="", models="", profile="admin")
         for over, subfolder, status in (
                 ({}, "couchy/ns_abc/u1", 200), ({}, "", 403), ({}, "couchy/ns_other", 403), ({}, "pasted", 403),
                 (dict(mode="ro"), "couchy/ns_abc/u1", 403),
-                (admin, "", 200), (admin, "couchy/ns_abc", 403), (admin, "pasted", 403)):
-            with self.subTest(over=over, subfolder=subfolder):
+                (admin, "", 200), (admin, "couchy/ns_abc", 403), (admin, "pasted", 403),
+                (admin, "temp:inputs/couchy/ns_other", 403), ({}, "temp:inputs/couchy/ns_other", 403)):
+            kind, _, subfolder = subfolder.rpartition(":") if ":" in subfolder else ("input", "", subfolder)
+            with self.subTest(over=over, subfolder=subfolder, kind=kind):
                 h = self.h(method="POST", path="/upload/image", **over)
                 if status == 403:
                     with self.assertLogs("couchy_agent", "WARNING"):
-                        r = await self.client.post("/upload/image", data=form(subfolder), headers=h)
+                        r = await self.client.post("/upload/image", data=form(subfolder, kind), headers=h)
                 else:
-                    r = await self.client.post("/upload/image", data=form(subfolder), headers=h)
+                    r = await self.client.post("/upload/image", data=form(subfolder, kind), headers=h)
                 self.assertEqual(r.status, status)
 
     async def test_health_needs_no_assertion(self):
