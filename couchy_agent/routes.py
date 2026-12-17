@@ -12,7 +12,7 @@ import uuid
 
 from aiohttp import web
 
-from . import __version__, assertion, files, guard, perms
+from . import __version__, assertion, classes, files, guard, perms
 from . import scope as scope_mod
 from .store import DEFAULT_MODELS, MODELS_GRANTS, Lockout, models_rank
 
@@ -34,6 +34,7 @@ NAMESPACE_SCOPES = True
 
 # Where the /prompt guard leaves the prompt id it bound a scope to.
 _BOUND = web.RequestKey("couchy_agent_prompt_id", str) if hasattr(web, "RequestKey") else "couchy_agent_prompt_id"
+_RUNNER = web.RequestKey("couchy_agent_runner_prompt", str) if hasattr(web, "RequestKey") else "couchy_agent_runner_prompt"
 
 
 class Folders:
@@ -98,6 +99,11 @@ class Agent:
         """True behind the proxy with its assertion enforced: keys.json is
         not read, and pair and keys are not served."""
         return self.assertion == assertion.ENFORCE
+
+    @functools.cached_property
+    def runner_prompts(self):
+        """Ids of the couchy-runner prompts being posted (classes.py)."""
+        return classes.RunnerPrompts()
 
     @functools.cached_property
     def scopes(self):
@@ -301,15 +307,22 @@ class Agent:
             if refusal is not None:
                 return refusal
             prompt_id = request.get(_BOUND)
-            if prompt_id is None:
+            runner = request.get(_RUNNER)
+            if prompt_id is None and runner is None:
                 return await handler(request)
             queued = False
+            mark = classes.RUNNER_POST.set(True) if runner is not None else None
             try:
                 response = await handler(request)
                 queued = response.status == 200
                 return response
+            except classes.Refused as e:  # at PromptQueue.put (scope.watch_queue)
+                return _error(403, str(e))
             finally:
-                if not queued:  # ComfyUI refused the prompt: it will never run
+                if runner is not None:
+                    classes.RUNNER_POST.reset(mark)
+                    self.runner_prompts.discard(runner)
+                if prompt_id is not None and not queued:  # ComfyUI refused the prompt: it will never run
                     self.scopes.drop(prompt_id)
 
         return couchy_agent_guard
@@ -390,7 +403,21 @@ class Agent:
         refused = guard.prompt_refusal(prompt, g)
         if refused:
             return self._refuse(request, 403, "this graph names a Couchy namespace this key can't reach: " + ", ".join(refused))
-        return self._bind_scope(request, body, g)
+        refusal = self._bind_scope(request, body, g)
+        claims = request.get(assertion.CLAIMS)
+        if refusal is None and claims is not None and claims.get("profile") == classes.RUNNER:
+            self._mark_runner(request, body)
+        return refusal
+
+    def _mark_runner(self, request, body):
+        """Note a couchy-runner prompt by its id, so the check at
+        PromptQueue.put knows to compare its classes with the allowlist."""
+        prompt_id = body.get("prompt_id")
+        if not isinstance(prompt_id, str):
+            prompt_id = body["prompt_id"] = str(uuid.uuid4())
+            request._read_bytes = json.dumps(body).encode()
+        self.runner_prompts.add(prompt_id)
+        request[_RUNNER] = prompt_id
 
     def _bind_scope(self, request, body, g):
         """Bind the prompt's run scope to its prompt id and take

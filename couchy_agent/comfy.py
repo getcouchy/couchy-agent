@@ -20,7 +20,7 @@ import os
 import folder_paths
 from server import PromptServer
 
-from . import assertion, hook, lockdown, models, obs, perms
+from . import assertion, classes, hook, lockdown, models, obs, perms
 from . import scope as scope_mod
 from .config import Config
 from .hashing import Hasher, Index
@@ -126,13 +126,27 @@ def _pairing(store):
         log.info("couchy-agent: a pairing code is waiting in %s/pairing-code", store.dir)
 
 
+def _class_check(agent):
+    """The check at PromptQueue.put for couchy-runner prompts, or None when
+    there's no proxy assertion or no allowlist named (today's behaviour)."""
+    if agent.assertion is None:
+        return None
+    path = classes.path_from()
+    if not path:
+        log.warning("couchy-agent: %s is not set; couchy-runner prompts' classes are not checked at the queue",
+                    classes.ENV)
+        return None
+    return classes.put_check(classes.Allowlist(path), agent.runner_prompts,
+                             enforce=agent.assertion == assertion.ENFORCE)
+
+
 def guard_files(agent):
     """Drop scopes as the queue finishes with prompts, and install the scope
     hook on folder_paths when its signatures are the ones it was checked
     against."""
     queue = getattr(PromptServer.instance, "prompt_queue", None)
     if queue is not None:
-        scope_mod.watch_queue(queue, agent.scopes)
+        scope_mod.watch_queue(queue, agent.scopes, before_put=_class_check(agent))
     else:
         log.warning("couchy-agent: ComfyUI has no prompt queue to watch; run scopes are kept until restart")
     try:
