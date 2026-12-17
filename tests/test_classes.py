@@ -70,6 +70,13 @@ class AllowlistTest(unittest.TestCase):
         self.assertEqual(self.a.off_list(graph("VAEEncode")), set())
         self.assertEqual(self.a.off_list(graph("VAEDecode")), {"VAEDecode"})
 
+    def test_a_name_keeps_the_spaces_at_its_ends(self):
+        # COU-2044: only the line ending is dropped, \n or \r\n.
+        self.t.write("shared/allowed_classes.txt", b"LayerUtility: If \n Spaced\r\nKSampler\r\n\n   \n")
+        self.assertEqual(self.a.names(), frozenset({"LayerUtility: If ", " Spaced", "KSampler"}))
+        self.assertEqual(self.a.off_list(graph("LayerUtility: If ", " Spaced", "KSampler")), set())
+        self.assertEqual(self.a.off_list(graph("LayerUtility: If", "Spaced")), {"LayerUtility: If", "Spaced"})
+
     def test_no_list_allows_only_couchy(self):
         os.remove(self.path)
         with self.assertLogs("couchy_agent", "WARNING"):
@@ -99,6 +106,18 @@ class PutTest(unittest.TestCase):
         self.q.put((1, "p2", graph("ExecuteAnything"), {}, [], {}))  # not a runner prompt
         self.q.put((2, "p1", graph("KSampler"), {}, [], {}))
         self.assertEqual([i[1] for i in self.q.queue], ["p2", "p1"])
+
+    def test_a_class_ending_in_a_space_is_checked_as_written(self):
+        self.t.write("shared/allowed_classes.txt", (STOCK + "LayerUtility: If \n").encode())
+        self.watch()
+        self.runners.add("p1")
+        self.q.put((0, "p1", graph("KSampler", "LayerUtility: If "), {}, [], {}))
+        self.assertEqual(len(self.q.queue), 1)
+        self.runners.add("p2")
+        with self.assertLogs("couchy_agent", "WARNING"), self.assertRaises(classes.Refused) as e:
+            self.q.put((1, "p2", graph("LayerUtility: If"), {}, [], {}))
+        self.assertEqual(e.exception.classes, ["LayerUtility: If"])
+        self.assertEqual(len(self.q.queue), 1)
 
     def test_one_post_ending_leaves_the_other_marked(self):
         self.runners.add("p1")
