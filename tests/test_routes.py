@@ -382,10 +382,32 @@ class RoutesTest(AioHTTPTestCase):
                 r = await self.client.get(path, headers=auth(key))
                 self.assertEqual(r.status, 200, path)
                 self.assertEqual(await r.json(), {"version": __version__, "nodes": None,
-                                                  "lockdown": "off", "scope_hook": "off"})
+                                                  "lockdown": "off", "scope_hook": "off",
+                                                  "models": "none" if key == none else "read"})
         self.agent.scope_hook, self.agent.node_version, self.agent.lockdown = "on", 1, "on"
         out = await (await self.client.get("/couchy/version", headers=auth(self.ro))).json()
-        self.assertEqual(out, {"version": __version__, "nodes": 1, "lockdown": "on", "scope_hook": "on"})
+        self.assertEqual(out, {"version": __version__, "nodes": 1, "lockdown": "on", "scope_hook": "on",
+                               "models": "read"})
+
+    async def test_version_and_usage_report_the_keys_models_grant(self):
+        # A key paired with --models write says write; one paired without it,
+        # and one from before the models grant, say read.
+        code = self.store.mint_code(models="write")
+        r = await self.client.post("/couchy/pair", json={"code": code, "label": "Couchy prod · Lab"})
+        self.assertEqual(r.status, 200)
+        write = (await r.json())["key"]
+        read = (await self.pair("Couchy pre-prod · Lab"))["key"]
+        old = (await self.pair("Couchy dev · Lab"))["key"]
+        data = self.store._read_json("keys.json", {})
+        for e in data["keys"].values():
+            if e["label"] == "Couchy dev · Lab":
+                del e["models"]
+        self.store._write_json("keys.json", data)
+        for key, grant in ((write, "write"), (read, "read"), (old, "read")):
+            for path in ("/couchy/version", "/couchy/usage", "/api/couchy/version", "/api/couchy/usage"):
+                r = await self.client.get(path, headers=auth(key))
+                self.assertEqual(r.status, 200, path)
+                self.assertEqual((await r.json())["models"], grant, (path, grant))
 
     async def test_version_needs_a_key(self):
         await self.seed()
