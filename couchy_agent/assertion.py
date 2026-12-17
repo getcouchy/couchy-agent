@@ -218,11 +218,21 @@ def grant(claims):
             "models": claims.get("models", ""), "profile": claims.get("profile", "")}
 
 
+# What the proxy's probe sends in NONCE_HEADER: hex of 16 random bytes.
+NONCE_FORMAT = re.compile(r"[0-9a-f]{32}")
+
+
 def health_handler(verifier):
     async def health(request):
         nonce = request.headers.get(NONCE_HEADER, "").strip()
         if not nonce:
             return web.json_response({"error": f"send {NONCE_HEADER}"}, status=400)
+        # The answer is an HMAC under the assertions' own secret, so a nonce
+        # that could be an assertion's claims would sign them for whoever
+        # asks. Only the probe's nonce, 16 random bytes as lower-case hex,
+        # is answered: a JSON object never matches it.
+        if not NONCE_FORMAT.fullmatch(nonce):
+            return web.json_response({"error": f"{NONCE_HEADER} is 32 lower-case hex characters"}, status=400)
         # Read the file each time: a restarted proxy probes with its new
         # secret before any request has made the verifier read it again.
         secret = verifier.secret(fresh=True)

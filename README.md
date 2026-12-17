@@ -191,7 +191,9 @@ logged. Other profiles, and prompts with no assertion, are not checked here. Wit
 unset nothing is checked here; with a list that can't be read only the `Couchy` classes pass.
 
 `GET /couchy/health` needs no assertion: it answers the hex HMAC-SHA256 of `X-Couchy-Nonce`
-under the secret, which is how the proxy checks couchy-agent shares its secret.
+under the secret, which is how the proxy checks couchy-agent shares its secret. It answers only
+a nonce of 32 lower-case hex characters, what the probe sends, and 400 to any other: the answer is
+signed with the assertions' own secret, so a nonce shaped like an assertion's claims would sign them.
 
 ## Models
 

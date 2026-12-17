@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 import unittest
 
 from aiohttp import FormData, web
@@ -234,8 +235,18 @@ class EnforceTest(_App):
     async def test_health_answers_under_a_new_secret(self):
         fresh = os.urandom(32)
         self.t.write("shared/assertion.secret", fresh.hex().encode())
-        r = await self.client.get("/couchy/health", headers={assertion.NONCE_HEADER: "00ff"})
-        self.assertEqual(await r.text(), assertion.health_answer(fresh, "00ff"))
+        nonce = os.urandom(16).hex()
+        r = await self.client.get("/couchy/health", headers={assertion.NONCE_HEADER: nonce})
+        self.assertEqual(await r.text(), assertion.health_answer(fresh, nonce))
+
+    async def test_health_refuses_a_nonce_the_probe_never_sends(self):
+        # The answer is an HMAC under the assertions' secret: a nonce that is
+        # an assertion's claims would come back as their signature.
+        claims = json.dumps({"kid": "x", "profile": "couchy-runner", "namespace": "ns_victim", "mode": "rw", "exp": int(time.time()) + 30})
+        for nonce in (claims, "00ff", "00112233445566778899AABBCCDDEEFF", "00112233445566778899aabbccddeeff00"):
+            with self.subTest(nonce=nonce):
+                r = await self.client.get("/couchy/health", headers={assertion.NONCE_HEADER: nonce})
+                self.assertEqual(r.status, 400)
 
     async def test_ticket_only_on_the_model_blob_route(self):
         ticket = dict(kid="", namespace="", mode="", models="", profile="ticket")
