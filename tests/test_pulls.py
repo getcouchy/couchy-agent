@@ -3,15 +3,19 @@ route, verify and rename-no-replace, clash and resume, shares, refusals,
 room, cancel, the queue, and credentials kept out of logs and disk."""
 
 import asyncio
+import builtins
+import contextlib
 import hashlib
 import io
 import json
 import logging
 import os
 import struct
+import time
 import unittest
+from unittest import mock
 
-from aiohttp import web
+from aiohttp import ClientPayloadError, web
 from aiohttp.test_utils import AioHTTPTestCase
 
 from couchy_agent import models
@@ -675,6 +679,148 @@ class PullsTest(AioHTTPTestCase):
         out = await self.pull(key, self.body(data, path="again.safetensors", peer=peer, ticket=t))
         self.assertEqual((out["state"], out["error"]), ("failed", "ticket_refused"))
         self.assertNotIn(t, self.logs.getvalue())
+
+    # Sending a blob while ComfyUI keeps answering -----------------------------------
+
+    @contextlib.contextmanager
+    def slow_share(self, path, stall, reads=3):
+        """The first reads of path wait stall seconds, as a NAS does, however
+        the file is read: os.sendfile, or read() on the opened file."""
+        left = [reads]
+        real_open, real_sendfile = builtins.open, os.sendfile
+
+        def wait():
+            if left[0] > 0:
+                left[0] -= 1
+                time.sleep(stall)
+
+        class Slow(io.BufferedReader):
+            def read(self, *a):
+                wait()
+                return super().read(*a)
+
+        def slow_open(file, mode="r", *a, **kw):
+            if file == path and mode == "rb":
+                return Slow(io.FileIO(path))
+            return real_open(file, mode, *a, **kw)
+
+        def slow_sendfile(*a, **kw):
+            wait()
+            return real_sendfile(*a, **kw)
+
+        with mock.patch("builtins.open", slow_open), mock.patch("os.sendfile", slow_sendfile):
+            yield left
+
+    async def big(self, data):
+        """data hashed on the share; its real path."""
+        self.hasher.chunk = 4 * 1024 * 1024
+        await self.hashed("nas-hot/checkpoints/big.safetensors", data)
+        return os.path.realpath(self.t.path("nas-hot/checkpoints/big.safetensors"))
+
+    async def test_other_routes_answer_while_a_slow_share_is_sent(self):
+        key = await self.key()
+        data = os.urandom(9 * 1024 * 1024)
+        real = await self.big(data)
+        t = await self.ticket(key, data, location="nas-hot")
+        stall, waits = 0.5, []
+
+        async def copy():
+            r = await self.client.get(f"/couchy/models/blob/{sha(data)}", headers={TICKET_HEADER: t})
+            return r.status, await r.read()
+
+        with self.slow_share(real, stall) as left:
+            sending = asyncio.ensure_future(copy())
+            while not sending.done():
+                started = time.monotonic()
+                r = await self.client.get("/couchy/version", headers=auth(key))
+                self.assertEqual(r.status, 200)
+                waits.append(time.monotonic() - started)
+                await asyncio.sleep(0.01)
+            status, got = await sending
+        self.assertEqual((status, sha(got)), (200, sha(data)))
+        self.assertEqual(left[0], 0, "the share was never slow")
+        self.assertLess(max(waits), stall / 2, "another route waited for the share")
+
+    async def test_a_cut_off_blob_resumes_with_range(self):
+        key = await self.key()
+        data = os.urandom(9 * 1024 * 1024)
+        await self.big(data)
+        blob = f"/couchy/models/blob/{sha(data)}"
+
+        async def get(**headers):
+            t = await self.ticket(key, data, location="nas-hot")
+            return await self.client.get(blob, headers={TICKET_HEADER: t, **headers})
+
+        r = await get()
+        self.assertEqual((r.status, r.headers["Accept-Ranges"], r.content_length), (200, "bytes", len(data)))
+        self.assertEqual(r.headers["Content-Type"], "application/octet-stream")
+        head = await r.content.readexactly(5_000_001)
+        etag, modified = r.headers["ETag"], r.headers["Last-Modified"]
+        r.close()  # cut off
+        rest = {"Range": f"bytes={len(head)}-"}
+        for same in ({}, {"If-Range": etag}, {"If-Range": modified}):
+            r = await get(**rest, **same)
+            self.assertEqual((r.status, r.content_length), (206, len(data) - len(head)), same)
+            self.assertEqual(r.headers["Content-Range"], f"bytes {len(head)}-{len(data) - 1}/{len(data)}")
+            self.assertEqual(sha(head + await r.read()), sha(data))
+        r = await get(**rest, **{"If-Range": '"another file"'})
+        self.assertEqual((r.status, sha(await r.read())), (200, sha(data)))
+        for asked, want in (("bytes=2-5", data[2:6]), ("bytes=-3", data[-3:])):
+            r = await get(Range=asked)
+            self.assertEqual((r.status, await r.read()), (206, want))
+        r = await get(Range=f"bytes={len(data)}-")
+        self.assertEqual((r.status, r.headers["Content-Range"]), (416, f"bytes */{len(data)}"))
+
+    async def test_a_peer_pull_resumes_from_its_partial_file(self):
+        key = await self.key()
+        data = os.urandom(100_000)
+        await self.hashed("nas-hot/checkpoints/flux.safetensors", data)
+        pid = pull_id(sha(data), "host", "checkpoints", "flux.safetensors")
+        self.t.write(f"models/.couchy-partial/{pid}", data[:60_000])
+        t = await self.ticket(key, data, location="nas-hot")
+        out = await self.pull(key, self.body(data, path="flux.safetensors", peer=str(self.server.make_url("/")), ticket=t))
+        self.assertEqual((out["state"], out["bytesDone"]), ("done", len(data)), out)
+        self.assertEqual(self.read("models/checkpoints/flux.safetensors"), data)
+        self.assertIn("model pull resuming", self.logs.getvalue())
+
+    async def test_a_file_that_shrinks_while_sent_cuts_the_copy_off(self):
+        key = await self.key()
+        data = os.urandom(9 * 1024 * 1024)
+        real = await self.big(data)
+        t = await self.ticket(key, data, location="nas-hot")
+        with self.slow_share(real, 0.2):
+            r = await self.client.get(f"/couchy/models/blob/{sha(data)}", headers={TICKET_HEADER: t})
+            os.truncate(real, 1000)
+            with self.assertRaises(ClientPayloadError):
+                await asyncio.wait_for(r.read(), 10)
+
+    async def test_hashing_slows_only_while_a_blob_is_sent(self):
+        key = await self.key()
+        data = os.urandom(9 * 1024 * 1024)
+        real = await self.big(data)
+        t = await self.ticket(key, data, location="nas-hot")
+        self.assertTrue(self.hasher._quiet.is_set())
+        with self.slow_share(real, 0.2):
+            r = await self.client.get(f"/couchy/models/blob/{sha(data)}", headers={TICKET_HEADER: t})
+            self.assertFalse(self.hasher._quiet.is_set())
+            await r.read()
+        for _ in range(100):
+            if self.hasher._quiet.is_set():
+                break
+            await asyncio.sleep(0.01)
+        self.assertTrue(self.hasher._quiet.is_set())
+
+    async def test_the_same_link_asked_twice_at_once_is_one_pull(self):
+        key = await self.key()
+        data = safetensors(b"once")
+        body = self.unhashed(self.offer("a", data))
+        first = await self.pull(key, body)
+        self.assertEqual(first["state"], "done", first)
+        os.remove(self.t.path("models/loras/n.safetensors"))  # so both asks look at the disk, then pull
+        locs = self.locations.all()
+        a, b = await asyncio.gather(self.pulls.start(body, locs), self.pulls.start(body, locs))
+        self.assertIs(a, b)
+        await a.task
 
     # History -------------------------------------------------------------------
 

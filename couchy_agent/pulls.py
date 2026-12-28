@@ -286,7 +286,7 @@ class Pulls:
 
     # Starting, reading, cancelling ------------------------------------------------
 
-    def start(self, body, locs):
+    async def start(self, body, locs):
         """Start a pull from the route's body, or answer the one already
         running for the same file and target. Raises BadPull."""
         source = parse_source(body.get("source"))
@@ -310,8 +310,11 @@ class Pulls:
         # With no hash to tell files apart, the link does.
         pid = pull_id(sha or link_of(source), location, folder, path)
         old = self._pulls.get(pid)
-        if old is not None and (old.active or self._landed(old, source, locs)):
+        if old is not None and (old.active or await asyncio.to_thread(self._landed, old, source, locs)):
             return old
+        now = self._pulls.get(pid)
+        if now is not None and now is not old:
+            return now  # the same ask started it while the disk answered
         self._prune()
         pull = self._pulls[pid] = Pull(pid, sha, location, folder, path, size, source)
         pull.task = asyncio.get_running_loop().create_task(self._run(pull))

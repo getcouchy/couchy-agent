@@ -10,6 +10,7 @@ grows by the call.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -18,6 +19,7 @@ from aiohttp import web
 
 from . import history as history_mod
 from . import models, moves as moves_mod, pulls as pulls_mod
+from .blob import ModelFile
 from .obs import sha12
 from .store import models_rank
 from .tickets import DEFAULT_TTL
@@ -162,7 +164,7 @@ class ModelsRoutes:
         body = await self._body(request)
         locs = await asyncio.to_thread(self.locations.all)
         try:
-            p = self.pulls.start(body, locs)
+            p = await self.pulls.start(body, locs)
         except pulls_mod.BadPull as e:
             raise web.HTTPBadRequest(text=str(e))
         return web.json_response({"id": p.id})
@@ -282,7 +284,7 @@ class ModelsRoutes:
         if real is None:
             return web.json_response({"error": "no file with that hash here"}, status=404)
         log.info("model blob served", extra={"location": location, "sha": sha12(sha), "range": "Range" in request.headers})
-        return web.FileResponse(real, headers={"Content-Type": "application/octet-stream"})
+        return ModelFile(real, self.hasher.sending if self.hasher is not None else contextlib.nullcontext)
 
     def _find(self, folders, location, sha):
         """The real path of a file in the location indexed with this hash

@@ -247,7 +247,7 @@ cancel and tickets) or `write` (delete), and all are also served under `/api/`. 
 | `POST /couchy/models/moves {sha256, location, folder, path, to}` | `write`. Moves the file from `folder` to `to` in its location, keeping `path` (`misc/qwen/a.safetensors` becomes `text_encoders/qwen/a.safetensors`), never over another file, and only while its indexed hash is `sha256`. Answers `{id}` at once: the same id for the same ask, so asking again after a restart carries on from the partial file. The moved file is listed at its new path with its hash at once |
 | `GET /couchy/models/moves/{id}` | `write`. `{id, state: running \| done \| failed, bytesDone, bytesTotal, reason}`, `reason` being a check's reason or `io`. 404 for a move this agent doesn't have, as after a restart |
 | `POST /couchy/models/tickets {sha256, location, ttl?}` | `load`. A one-time ticket for the file with that hash there, for another agent's pull: `{ticket, expiresAt}`. `ttl` is seconds, 300 by default and at most 3600. 404 when no hashed file there has that hash |
-| `GET /couchy/models/blob/{sha256}` | No key: a ticket, in `X-Couchy-Agent-Ticket` or `?ticket`. Streams the file, with `Range`. A ticket is spent the first time it's shown, and is for one file and location; 403 otherwise |
+| `GET /couchy/models/blob/{sha256}` | No key: a ticket, in `X-Couchy-Agent-Ticket` or `?ticket`. Streams the file, with `Range` and `If-Range`, reading it in worker threads so ComfyUI keeps answering. A ticket is spent the first time it's shown, and is for one file and location; 403 otherwise |
 
 `error` on a failed pull is one of `exists` (a different file is at the target), `hash_mismatch`,
 `size_mismatch`, `pickle_refused`, `format_refused`, `host_not_allowed`, `no_room`,
@@ -264,7 +264,8 @@ hashes new and changed files one at a time, at low priority (a niced thread on L
 `host` and every share, and keeps `{location, folder, path, size, mtime} → {sha256,
 verifiedAt}` in `user/couchy-agent/models-index.json` (`0600`). After a restart only files
 whose size or mtime changed are hashed again, and an index that's missing or can't be read is
-rebuilt in the background.
+rebuilt in the background. While the agent sends a model to another host, hashing slows to at
+most 4 MB/s, so the copy gets the disk.
 
 **`--index-dir`** keeps the index in another folder, written atomically and `0600`. Use it when
 the models folder outlives the host, such as a RunPod network volume mounted as ComfyUI's models
