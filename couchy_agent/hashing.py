@@ -17,6 +17,7 @@ file out of the queue until its size or mtime changes, and logs it. The API's
 eviction rules need a cold copy verified within 30 days.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -35,6 +36,9 @@ SHARE_EVERY = 5 * 60
 VERIFY_EVERY = 7 * 24 * 3600
 CHUNK = 4 * 1024 * 1024
 IDLE = 5
+# While a model is being sent, the wait after each chunk: at most 4 MB/s off
+# the disks. Slowed, not stopped, so a receiver that hangs can't stop hashing.
+SEND_PAUSE = 1
 
 log = logging.getLogger("couchy_agent.models")
 
@@ -142,7 +146,7 @@ def _write_atomic(dir, name, text):
 
 class Hasher:
     def __init__(self, locations, index, clock=time.time, host_every=HOST_EVERY, share_every=SHARE_EVERY,
-                 verify_every=VERIFY_EVERY, chunk=CHUNK):
+                 verify_every=VERIFY_EVERY, chunk=CHUNK, send_pause=SEND_PAUSE):
         self.locations = locations  # models.Locations
         self.index = index
         self.clock = clock
@@ -150,6 +154,11 @@ class Hasher:
         self.share_every = share_every
         self.verify_every = verify_every
         self.chunk = chunk
+        self.send_pause = send_pause
+        self._sends = 0
+        self._sends_lock = threading.Lock()
+        self._quiet = threading.Event()  # set while no model is being sent
+        self._quiet.set()
         self._seen = {}  # location -> {(folder, path): (size, mtime)}
         self._seen_lock = threading.Lock()
         self._scanned = {}  # location -> when
@@ -230,6 +239,21 @@ class Hasher:
 
     # Hashing ---------------------------------------------------------------
 
+    @contextlib.contextmanager
+    def sending(self):
+        """Held while a model is sent to another host: hashing slows down,
+        so the two don't share the disk evenly."""
+        with self._sends_lock:
+            self._sends += 1
+            self._quiet.clear()
+        try:
+            yield
+        finally:
+            with self._sends_lock:
+                self._sends -= 1
+                if not self._sends:
+                    self._quiet.set()
+
     def _hash(self, path):
         h = hashlib.sha256()
         with open(path, "rb") as f:
@@ -239,6 +263,7 @@ class Hasher:
                     return h.hexdigest()
                 h.update(chunk)
                 time.sleep(0)  # let ComfyUI's threads in between chunks
+                self._quiet.wait(self.send_pause)  # at once when nothing is being sent
         return None
 
     def step(self):

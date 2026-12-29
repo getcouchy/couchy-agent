@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import stat
+import time
 import unittest
 
 from couchy_agent import models
@@ -148,6 +149,20 @@ class HashingTest(unittest.TestCase):
         self.assertEqual(self.listing(h.index)[("nas-cold", "checkpoints", "a.safetensors")],
                          (sha(b"aaaa"), first + VERIFY_EVERY + 60))
         self.assertIn("model verified", [l["msg"] for l in self.lines()])
+
+    def test_hashing_slows_while_a_model_is_sent_and_never_stops(self):
+        path = self.t.write("models/checkpoints/a.safetensors", b"123456789")  # three chunks
+        h = Hasher(self.locations, Index(self.store), clock=self.clock, chunk=3, send_pause=0.1)
+        want = hashlib.sha256(b"123456789").hexdigest()
+        with h.sending():
+            with h.sending():
+                pass
+            started = time.monotonic()
+            self.assertEqual(h._hash(path), want)  # still one being sent
+            self.assertGreaterEqual(time.monotonic() - started, 0.25)
+        started = time.monotonic()
+        self.assertEqual(h._hash(path), want)
+        self.assertLess(time.monotonic() - started, 0.1)
 
     def test_a_mismatch_clears_the_hash_and_is_logged(self):
         p = self.t.write("nas-cold/checkpoints/a.safetensors", b"aaaa")
